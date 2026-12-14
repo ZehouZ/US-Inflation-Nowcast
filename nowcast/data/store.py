@@ -1,0 +1,98 @@
+"""Canonical data store: one pandas Series per named input, from any source."""
+from __future__ import annotations
+
+import logging
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from . import eia, fred, lseg
+
+log = logging.getLogger(__name__)
+FETCHERS = {"fred": fred.fetch, "eia": eia.fetch, "lseg": lseg.fetch}
+
+
+@dataclass
+class DataStore:
+    """Holds monthly (month-start index), weekly and daily series."""
+
+    series: dict[str, pd.Series] = field(default_factory=dict)
+    sources: dict[str, str] = field(default_factory=dict)
+
+    def __getitem__(self, k: str) -> pd.Series:
+        return self.series[k]
+
+    def __contains__(self, k: str) -> bool:
+        return k in self.series and len(self.series[k]) > 0
+
+    def asof(self, date, release_lag_days: dict | None = None) -> "DataStore":
+        """Slice to what was knowable on `date`. Monthly series are masked by
+        approximate release lags; daily/weekly series by observation date.
+        (Uses latest-vintage values: revisions are not undone.)"""
+        date = pd.Timestamp(date)
+        lags = release_lag_days or {}
+        out = {}
+        for k, s in self.series.items():
+            if _is_monthly(s):
+                lag = lags.get(k, lags.get("pce" if k.startswith("pce") else "cpi", 12))
+                avail = s.index + pd.offsets.MonthEnd(0) + pd.Timedelta(days=lag)
+                out[k] = s[avail <= date]
+            else:
+                out[k] = s[s.index <= date]
+        return DataStore(out, dict(self.sources))
+
+
+def _is_monthly(s: pd.Series) -> bool:
+    if len(s) < 3:
+        return True
+    return bool(np.median(np.diff(s.index.values).astype("timedelta64[D]").astype(int)) > 25)
+
+
+def _to_month_start(s: pd.Series) -> pd.Series:
+    s = s.copy()
+    s.index = s.index.to_period("M").to_timestamp()
+    return s.groupby(level=0).last()
+
+
+def _fetch_one(spec: dict, start: str) -> tuple[pd.Series, str]:
+    for src in spec["sources"]:
+        name = next(k for k in src if k in FETCHERS)
+        try:
+            kw = {"field": src["field"]} if name == "lseg" and "field" in src else {}
+            s = FETCHERS[name](src[name], start=start, **kw)
+            if len(s):
+                return s, f"{name}:{src[name]}"
+        except Exception as e:  # fall through to next source
+            log.info("source %s:%s failed: %s", name, src[name], e)
+    raise RuntimeError(f"all sources failed: {spec['sources']}")
+
+
+def load_all(cfg: dict, use_cache: bool = True) -> DataStore:
+    cache = Path(cfg.get("cache_dir", ".cache"))
+    cache.mkdir(exist_ok=True)
+    max_age = cfg.get("cache_max_age_hours", 6) * 3600
+    store = DataStore()
+    for name, spec in cfg["series"].items():
+        p = cache / f"{name}.pkl"
+        if use_cache and p.exists() and time.time() - p.stat().st_mtime < max_age:
+            s, src = pd.read_pickle(p)
+        else:
+            try:
+                s, src = _fetch_one(spec, cfg.get("history_start", "2005-01-01"))
+            except RuntimeError as e:
+                log.warning("%s: %s", name, e)
+                continue
+            pd.to_pickle((s, src), p)
+        if spec["freq"] == "M":
+            s = _to_month_start(s)
+            if spec.get("units") == "annualized_pct":
+                # Cleveland Fed median CPI is an annualized m/m % change: turn
+                # it into an index so every monthly series is handled alike.
+                s = 100 * np.exp(np.log1p(s / 100).div(12).cumsum())
+        store.series[name] = s.astype(float)
+        store.sources[name] = src
+    lseg.close()
+    return store

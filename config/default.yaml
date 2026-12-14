@@ -1,0 +1,71 @@
+# US inflation nowcast configuration.
+#
+# Every canonical series lists sources in priority order. The loader takes the
+# first source that returns data, so LSEG wins when a Workspace session is
+# open and FRED/EIA take over otherwise. Keep a series on one source across
+# history: the bridge equations are estimated on whatever source is used.
+
+history_start: "2005-01-01"
+cache_dir: ".cache"
+cache_max_age_hours: 6
+output_dir: "outputs"
+
+series:
+  # ---- Monthly targets and components (seasonally adjusted unless noted) ----
+  cpi:                  {freq: M, sources: [{fred: CPIAUCSL}]}
+  cpi_core:             {freq: M, sources: [{fred: CPILFESL}]}
+  cpi_food:             {freq: M, sources: [{fred: CPIUFDSL}]}
+  cpi_energy:           {freq: M, sources: [{fred: CPIENGSL}]}
+  cpi_gas_sa:           {freq: M, sources: [{fred: CUSR0000SETB01}]}
+  cpi_gas_nsa:          {freq: M, sources: [{fred: CUUR0000SETB01}]}
+  cpi_energy_services:  {freq: M, sources: [{fred: CUSR0000SEHF}]}
+  cpi_shelter:          {freq: M, sources: [{fred: CUSR0000SAH1}]}
+  cpi_median:           {freq: M, units: annualized_pct, sources: [{fred: MEDCPIM158SFRBCLE}]}
+  pce:                  {freq: M, sources: [{fred: PCEPI}]}
+  pce_core:             {freq: M, sources: [{fred: PCEPILFE}]}
+
+  # ---- Weekly ----
+  retail_gas:           {freq: W, sources: [{eia: EMM_EPMR_PTE_NUS_DPG}, {fred: GASREGW}]}
+
+  # ---- Daily market data ----
+  # RBOB front month is the main driver of the gasoline CPI nowcast.
+  # FRED fallback is NY Harbor conventional gasoline spot (EIA), $/gal.
+  rbob:                 {freq: D, sources: [{lseg: RBc1, field: TRDPRC_1}, {fred: DGASNYH}]}
+  henry_hub:            {freq: D, sources: [{lseg: NGc1, field: TRDPRC_1}, {fred: DHHNGSP}]}
+  wti:                  {freq: D, sources: [{lseg: CLc1, field: TRDPRC_1}, {fred: DCOILWTICO}]}
+  spx:                  {freq: D, sources: [{lseg: .SPX, field: TRDPRC_1}, {fred: SP500}]}
+
+# Approximate release lags, used only to mask data in pseudo-real-time backtests.
+# Live runs simply use whatever the sources have published.
+release_lag_days:
+  cpi: 12        # CPI for month m is out ~12 days after month end
+  pce: 28        # PCE for month m is out ~4 weeks after month end
+  cpi_median: 13
+
+models:
+  gasoline:
+    ewma_halflife_days: 7      # retail pump price lag behind wholesale
+    seasonal_years: 5          # years averaged for the gasoline seasonal factor
+    window_months: 180
+  energy_services: {window_months: 180}
+  energy:          {window_months: 72}    # short window tracks relative-importance drift
+  food:            {window_months: 180}
+  core_cpi:
+    window_months: 180
+    ridge: 0.5                 # shrinkage on standardized slopes
+    exclude: [["2020-03-01", "2021-12-01"]]   # pandemic months out of the estimation sample
+  headline_cpi:    {window_months: 72}
+  core_pce:        {window_months: 120, exclude: [["2020-03-01", "2020-12-01"]]}
+  headline_pce:    {window_months: 72}
+
+simulation:
+  draws: 5000
+  seed: 7
+  gas_vol_window_days: 60
+
+# Trader judgement: pin a block's m/m (percent, SA) for a month. The pinned
+# value replaces the model mean; residual uncertainty is kept unless sd is set.
+# Example:
+# overrides:
+#   core_cpi: {"2026-12": {mean: 0.28, sd: 0.05}}
+overrides: {}

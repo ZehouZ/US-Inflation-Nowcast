@@ -1,0 +1,177 @@
+"""Nowcast engine: fits every block on data known at the as-of date, then
+walks forward month by month through unpublished months, propagating Monte
+Carlo draws through the block structure:
+
+    RBOB (daily) ─┐
+    pump (weekly) ┴─> gasoline CPI ─┐
+    Henry Hub (daily) -> energy services CPI ─┴─> energy CPI ─┐
+    food CPI (AR) ────────────────────────────────────────────┼─> headline CPI
+    shelter, median CPI, own lags ─> core CPI ────────────────┘
+    core CPI + S&P 500 (portfolio-management fees) ─> core PCE
+    core PCE + food CPI + energy CPI ─> headline PCE
+"""
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+
+import numpy as np
+import pandas as pd
+
+from .data.store import DataStore
+from .models.bridge import Bridge, Paths
+from .models.gasoline import GasolineModel
+
+log = logging.getLogger(__name__)
+
+HEADLINE = {"cpi": "CPI", "cpi_core": "Core CPI", "pce": "PCE", "pce_core": "Core PCE"}
+DIAGNOSTIC = {"cpi_energy": "CPI energy", "cpi_gas_sa": "CPI gasoline", "cpi_food": "CPI food",
+              "cpi_energy_services": "CPI energy services", "cpi_shelter": "CPI shelter"}
+
+
+def log_mm(s: pd.Series) -> pd.Series:
+    return np.log(s).diff().dropna()
+
+
+def monthly_avg_hold(daily: pd.Series, through: pd.Timestamp) -> pd.Series:
+    """Monthly average of a daily price, holding the last print flat to the end
+    of `through`'s month (martingale assumption for the unobserved days)."""
+    end = through + pd.offsets.MonthEnd(0)
+    cal = daily.dropna().resample("D").last().reindex(
+        pd.date_range(daily.index.min(), end, freq="D")).ffill()
+    m = cal.groupby(cal.index.to_period("M")).mean()
+    m.index = m.index.to_timestamp()
+    return m
+
+
+def block_specs(cfg: dict, have: set[str]) -> list[Bridge]:
+    """Bridge equations in evaluation order. Optional regressors are dropped
+    when their series is missing."""
+    mc = cfg["models"]
+
+    def B(target, feats, key):
+        feats = [f for f in feats if f[0] in have or f[0] == "jan"]
+        c = mc.get(key, {})
+        return Bridge(target, feats, c.get("window_months", 180), c.get("ridge", 0.0), c.get("exclude", []))
+
+    return [
+        B("cpi_energy_services", [("cpi_energy_services", 1), ("hh", 1), ("hh", 2)], "energy_services"),
+        B("cpi_energy", [("cpi_gas_sa", 0), ("cpi_energy_services", 0)], "energy"),
+        B("cpi_food", [("cpi_food", 1), ("cpi_food", 2)], "food"),
+        B("cpi_shelter", [("cpi_shelter", 1), ("cpi_shelter", 2)], "food"),
+        B("cpi_core", [("cpi_core", 1), ("cpi_core", 2), ("cpi_core", 3), ("cpi_median", 1),
+                       ("cpi_shelter", 0), ("jan", 0)], "core_cpi"),
+        B("cpi_median", [("cpi_core", 0)], "core_cpi"),
+        B("cpi", [("cpi_core", 0), ("cpi_food", 0), ("cpi_energy", 0)], "headline_cpi"),
+        B("pce_core", [("cpi_core", 0), ("spx", 0), ("spx", 1), ("jan", 0)], "core_pce"),
+        B("pce", [("pce_core", 0), ("cpi_food", 0), ("cpi_energy", 0)], "headline_pce"),
+    ]
+
+
+@dataclass
+class NowcastResult:
+    asof: pd.Timestamp
+    draws: dict[str, dict[pd.Timestamp, np.ndarray]]
+    levels: dict[str, pd.Series]
+    models: dict[str, dict]
+    sources: dict[str, str]
+
+    def table(self, which: dict | None = None) -> pd.DataFrame:
+        rows = []
+        for var, label in (which or HEADLINE).items():
+            for m, l in sorted(self.draws.get(var, {}).items()):
+                mm = 100 * np.expm1(l)
+                yoy = self._yoy(var, m)
+                q = np.percentile(mm, [5, 25, 50, 75, 95])
+                rows.append({"measure": label, "month": m.strftime("%Y-%m"),
+                             "mm": mm.mean(), "mm_sd": mm.std(), "mm_p05": q[0], "mm_p25": q[1],
+                             "mm_p50": q[2], "mm_p75": q[3], "mm_p95": q[4],
+                             "yoy": yoy.mean() if yoy is not None else np.nan,
+                             "yoy_sd": yoy.std() if yoy is not None else np.nan})
+        return pd.DataFrame(rows)
+
+    def _yoy(self, var: str, month: pd.Timestamp):
+        lev = self.levels.get(var)
+        if lev is None:
+            return None
+        last = lev.index.max()
+        base = month - pd.DateOffset(months=12)
+        if base not in lev.index:
+            return None
+        cum = sum(self.draws[var][m] for m in sorted(self.draws[var]) if last < m <= month)
+        return 100 * (np.exp(np.log(lev[last]) + cum - np.log(lev[base])) - 1)
+
+    def print_probs(self, var: str, month: pd.Timestamp, min_p: float = 0.01) -> dict[str, float]:
+        """Distribution of the published m/m, rounded to 0.1pp as BLS/BEA print it."""
+        mm = np.round(100 * np.expm1(self.draws[var][month]), 1)
+        vals, counts = np.unique(mm, return_counts=True)
+        p = counts / counts.sum()
+        return {f"{v:+.1f}": round(float(pi), 3) for v, pi in zip(vals, p) if pi >= min_p}
+
+
+def run(store: DataStore, cfg: dict, asof=None, horizon: int = 0) -> NowcastResult:
+    asof = pd.Timestamp(asof or pd.Timestamp.today().normalize())
+    sim = cfg.get("simulation", {})
+    n, rng = int(sim.get("draws", 5000)), np.random.default_rng(sim.get("seed", 7))
+    final = asof.to_period("M").to_timestamp() + pd.DateOffset(months=horizon)
+
+    # ---- Monthly history in log m/m ----
+    monthly = [k for k in ("cpi", "cpi_core", "cpi_food", "cpi_energy", "cpi_gas_sa", "cpi_gas_nsa",
+                           "cpi_energy_services", "cpi_shelter", "cpi_median", "pce", "pce_core")
+               if k in store]
+    hist = {k: log_mm(store[k]) for k in monthly}
+    for k, name in (("henry_hub", "hh"), ("spx", "spx")):
+        if k in store:
+            hist[name] = log_mm(monthly_avg_hold(store[k], final))
+    levels = {k: store[k] for k in monthly}
+    have = set(hist)
+
+    # ---- Fit ----
+    gcfg = cfg["models"].get("gasoline", {})
+    gas = GasolineModel(gcfg.get("ewma_halflife_days", 7), gcfg.get("seasonal_years", 5),
+                        gcfg.get("window_months", 180), sim.get("gas_vol_window_days", 60))
+    gas.fit(store["retail_gas"], store["rbob"] if "rbob" in store else None,
+            hist["cpi_gas_nsa"], hist["cpi_gas_sa"])
+    bridges = [b.fit(hist) for b in block_specs(cfg, have)]
+    models = {"gasoline": gas.summary(), **{b.target: b.summary() for b in bridges}}
+
+    # ---- Walk forward ----
+    paths = Paths(hist)
+    first = min(hist[k].index.max() for k in ("cpi", "pce", "cpi_core", "pce_core")) + pd.DateOffset(months=1)
+    months = list(pd.date_range(first, final, freq="MS"))
+
+    # Gasoline: monthly average pump price, observed or simulated.
+    # One simulation covers every pending month so their price paths line up.
+    pump = {m: float(v) for m, v in gas.pump_mavg.items()}
+    pending = [m for m in [months[0] - pd.DateOffset(months=1), *months] if m not in pump]
+    if pending:
+        pump.update(gas.month_avg_draws(pending, rng, n))
+
+    overrides = cfg.get("overrides") or {}
+    for m in months:
+        if not paths.known("cpi_gas_sa", m):
+            dlog = np.log(pump[m]) - np.log(pump[m - pd.DateOffset(months=1)])
+            nsa, sa = gas.draw_cpi(np.broadcast_to(dlog, (n,)), m, rng, n)
+            paths.set("cpi_gas_nsa", m, nsa)
+            paths.set("cpi_gas_sa", m, _override(overrides, "cpi_gas_sa", m, sa))
+        for b in bridges:
+            if paths.known(b.target, m):
+                continue
+            d = b.draw(paths, m, rng, n)
+            paths.set(b.target, m, _override(overrides, b.target, m, d))
+
+    return NowcastResult(asof, paths.sim, levels, models, store.sources)
+
+
+def _override(ov: dict, var: str, m: pd.Timestamp, draws: np.ndarray) -> np.ndarray:
+    alias = {"core_cpi": "cpi_core", "core_pce": "pce_core"}
+    spec = None
+    for k, v in ov.items():
+        if alias.get(k, k) == var:
+            spec = (v or {}).get(m.strftime("%Y-%m"))
+    if not spec:
+        return draws
+    mean = np.log1p(spec["mean"] / 100)
+    if "sd" in spec:
+        return mean + spec["sd"] / 100 * np.random.default_rng(0).standard_normal(len(draws))
+    return mean + (draws - draws.mean())

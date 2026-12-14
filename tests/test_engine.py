@@ -1,0 +1,75 @@
+import numpy as np
+import pandas as pd
+import pytest
+
+from nowcast import engine
+from nowcast.config import load_config
+from nowcast.demo import make_store
+
+
+@pytest.fixture(scope="module")
+def cfg():
+    c = load_config()
+    c["simulation"]["draws"] = 1000
+    return c
+
+
+@pytest.fixture(scope="module")
+def result(cfg):
+    return engine.run(make_store("2026-12-14"), cfg, "2026-12-14")
+
+
+def test_targets_cover_unpublished_months(result):
+    dec, nov = pd.Timestamp("2026-12-01"), pd.Timestamp("2026-11-01")
+    assert set(result.draws["cpi"]) == {dec}            # Nov CPI already out
+    assert set(result.draws["pce"]) == {nov, dec}       # Nov PCE still pending
+    assert set(result.draws["pce_core"]) == {nov, dec}
+
+
+def test_bridges_recover_synthetic_structure(result):
+    m = result.models
+    assert m["gasoline"]["bridge_slope"] == pytest.approx(1.05, abs=0.1)
+    assert m["gasoline"]["passthrough_k"] == pytest.approx(1.0, abs=0.15)
+    c = m["cpi"]["coef"]
+    assert c["cpi_core_l0"] == pytest.approx(0.8, abs=0.05)
+    assert m["pce_core"]["coef"]["spx_l0"] == pytest.approx(0.04, abs=0.02)
+
+
+def test_known_cpi_feeds_pce_bridge_without_cpi_noise(result):
+    # Nov PCE uses published Nov core CPI, so it is tighter than Dec PCE.
+    nov, dec = pd.Timestamp("2026-11-01"), pd.Timestamp("2026-12-01")
+    assert result.draws["pce_core"][nov].std() < result.draws["pce_core"][dec].std()
+
+
+def test_gas_uncertainty_shrinks_through_month(cfg):
+    early = engine.run(make_store("2026-12-02"), cfg, "2026-12-02")
+    late = engine.run(make_store("2026-12-30"), cfg, "2026-12-30")
+    m = pd.Timestamp("2026-12-01")
+    assert late.draws["cpi_gas_sa"][m].std() < early.draws["cpi_gas_sa"][m].std()
+
+
+def test_print_probs_sum_to_one(result):
+    p = result.print_probs("cpi_core", pd.Timestamp("2026-12-01"), min_p=0)
+    assert sum(p.values()) == pytest.approx(1.0)
+
+
+def test_yoy_matches_chain(result):
+    t = result.table()
+    row = t[(t.measure == "CPI") & (t.month == "2026-12")].iloc[0]
+    lev = result.levels["cpi"]
+    implied = 100 * (lev.iloc[-1] * np.exp(result.draws["cpi"][pd.Timestamp("2026-12-01")]).mean()
+                     / lev[pd.Timestamp("2025-12-01")] - 1)
+    assert row.yoy == pytest.approx(implied, abs=0.01)
+
+
+def test_override_pins_mean(cfg):
+    c = {**cfg, "overrides": {"core_cpi": {"2026-12": {"mean": 0.25}}}}
+    r = engine.run(make_store("2026-12-14"), c, "2026-12-14")
+    mm = 100 * np.expm1(r.draws["cpi_core"][pd.Timestamp("2026-12-01")])
+    assert mm.mean() == pytest.approx(0.25, abs=0.01)
+
+
+def test_asof_masks_unreleased(cfg):
+    store = make_store("2026-12-14").asof("2026-12-05", cfg["release_lag_days"])
+    assert store["cpi"].index.max() == pd.Timestamp("2026-10-01")
+    assert store["rbob"].index.max() <= pd.Timestamp("2026-12-05")

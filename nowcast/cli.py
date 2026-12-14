@@ -1,0 +1,129 @@
+"""Command line: `python -m nowcast run`, `python -m nowcast backtest`."""
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from . import engine
+from .config import load_config, load_env
+
+
+def _store(args, cfg):
+    if args.demo:
+        from .demo import make_store
+        return make_store(asof=args.asof or "2026-12-14")
+    from .data.store import load_all
+    return load_all(cfg, use_cache=not args.refresh)
+
+
+def cmd_run(args) -> None:
+    cfg = load_config(args.config)
+    store = _store(args, cfg)
+    asof = pd.Timestamp(args.asof or pd.Timestamp.today().normalize())
+    if args.asof:  # replaying a past date: hide what was not yet published
+        store = store.asof(asof, cfg.get("release_lag_days"))
+    res = engine.run(store, cfg, asof, horizon=args.horizon)
+
+    pd.set_option("display.width", 160)
+    cols = ["measure", "month", "mm", "mm_sd", "mm_p05", "mm_p95", "yoy", "yoy_sd"]
+    print(f"\nUS inflation nowcast as of {asof:%Y-%m-%d}  (m/m % SA, y/y % from SA index)\n")
+    tbl = res.table()
+    print(tbl[cols].round(3).to_string(index=False))
+    if args.verbose:
+        print("\nComponents")
+        print(res.table(engine.DIAGNOSTIC)[cols].round(3).to_string(index=False))
+    print("\nProbability of each printed (rounded) m/m")
+    probs = {}
+    for var, label in engine.HEADLINE.items():
+        for m in sorted(res.draws.get(var, {})):
+            p = res.print_probs(var, m)
+            probs[f"{var}:{m:%Y-%m}"] = p
+            print(f"  {label:9s} {m:%Y-%m}  " + "  ".join(f"{k}:{v:.0%}" for k, v in p.items()))
+
+    out = Path(cfg.get("output_dir", "outputs"))
+    out.mkdir(exist_ok=True)
+    payload = {"asof": str(asof.date()), "nowcast": tbl.round(4).to_dict("records"),
+               "components": res.table(engine.DIAGNOSTIC).round(4).to_dict("records"),
+               "print_probabilities": probs, "models": res.models, "sources": res.sources}
+    (out / f"nowcast_{asof:%Y-%m-%d}.json").write_text(json.dumps(payload, indent=2, default=str))
+    hist = out / "history.csv"
+    tbl.insert(0, "asof", str(asof.date()))
+    if hist.exists():
+        old = pd.read_csv(hist)
+        tbl = pd.concat([old[old["asof"] != str(asof.date())], tbl])
+    tbl.round(4).to_csv(hist, index=False)
+    print(f"\nSaved {out / f'nowcast_{asof:%Y-%m-%d}.json'} and appended {hist}")
+
+
+def cmd_backtest(args) -> None:
+    """Pseudo-real-time: for each month, nowcast it on the day before its CPI
+    release using only data that was out by then (latest vintage, so CPI
+    revisions and seasonal-factor updates leak a little). Compares to a naive
+    'same as last month' forecast."""
+    cfg = load_config(args.config)
+    cfg["simulation"]["draws"] = 500
+    full = _store(args, cfg)
+    lag = cfg["release_lag_days"]
+    rows = []
+    for m in pd.date_range(args.start, args.end, freq="MS"):
+        asof = m + pd.offsets.MonthEnd(0) + pd.Timedelta(days=lag["cpi"] - 1)
+        try:
+            res = engine.run(full.asof(asof, lag), cfg, asof, horizon=-1)
+        except Exception as e:  # keep going; report the gap
+            logging.warning("%s: %s", m.date(), e)
+            continue
+        for var in engine.HEADLINE:
+            if m not in res.draws.get(var, {}) or m not in full[var].index:
+                continue
+            actual = 100 * np.expm1(np.log(full[var]).diff()[m])
+            prev = 100 * np.expm1(np.log(full[var]).diff()[m - pd.DateOffset(months=1)])
+            rows.append({"month": m, "measure": var, "actual": actual,
+                         "nowcast": 100 * np.expm1(res.draws[var][m]).mean(), "naive": prev})
+    df = pd.DataFrame(rows)
+    if df.empty:
+        print("no backtest rows")
+        return
+    df["err"], df["err_naive"] = df.nowcast - df.actual, df.naive - df.actual
+    summ = df.groupby("measure").agg(n=("err", "size"),
+                                     rmse=("err", lambda e: np.sqrt((e ** 2).mean())),
+                                     rmse_naive=("err_naive", lambda e: np.sqrt((e ** 2).mean())),
+                                     hit_rate_rounded=("err", lambda e: np.nan))
+    for var in summ.index:
+        d = df[df.measure == var]
+        summ.loc[var, "hit_rate_rounded"] = (d.nowcast.round(1) == d.actual.round(1)).mean()
+    print(summ.round(3).to_string())
+    out = Path(cfg.get("output_dir", "outputs"))
+    out.mkdir(exist_ok=True)
+    df.to_csv(out / "backtest.csv", index=False)
+
+
+def main(argv=None) -> None:
+    load_env()
+    p = argparse.ArgumentParser(prog="nowcast", description=__doc__)
+    p.add_argument("--config", default=None)
+    p.add_argument("--demo", action="store_true", help="synthetic data, no keys needed")
+    p.add_argument("--refresh", action="store_true", help="ignore the local cache")
+    p.add_argument("-v", "--verbose", action="store_true")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("run", help="today's nowcast")
+    r.add_argument("--asof", default=None, help="replay a past date (YYYY-MM-DD)")
+    r.add_argument("--horizon", type=int, default=0, help="extra months beyond the as-of month")
+    r.set_defaults(func=cmd_run)
+    b = sub.add_parser("backtest", help="pseudo-real-time backtest")
+    b.add_argument("--start", default="2015-01-01")
+    b.add_argument("--end", default="2025-10-01")
+    b.add_argument("--asof", default=None)
+    b.set_defaults(func=cmd_backtest)
+    args = p.parse_args(argv)
+    logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING,
+                        format="%(levelname)s %(name)s: %(message)s")
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()
