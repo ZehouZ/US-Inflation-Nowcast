@@ -101,7 +101,7 @@ class GasolineModel:
         for m in months:
             days = pd.date_range(m, m + pd.offsets.MonthEnd(0), freq="D")
             vals = [self.pump_daily[d] if d <= self.L else ext[d] for d in days]
-            out[m] = np.mean(np.broadcast_arrays(*vals, np.zeros(n)), axis=0)
+            out[m] = np.mean(np.broadcast_arrays(*vals, np.zeros(n))[:-1], axis=0)
         return out
 
     def draw_cpi(self, dlog_pump: np.ndarray, month: pd.Timestamp, rng, n):

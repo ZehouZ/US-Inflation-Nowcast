@@ -5,6 +5,10 @@
 # open and FRED/EIA take over otherwise. Keep a series on one source across
 # history: the bridge equations are estimated on whatever source is used.
 
+# dfm: mixed-frequency dynamic factor model with Kalman filter (default)
+# bridge: the simpler bridge-equation system, kept as a benchmark
+model: dfm
+
 history_start: "2005-01-01"
 cache_dir: ".cache"
 cache_max_age_hours: 6
@@ -41,6 +45,15 @@ release_lag_days:
   cpi: 12        # CPI for month m is out ~12 days after month end
   pce: 28        # PCE for month m is out ~4 weeks after month end
   cpi_median: 13
+
+dfm:
+  start: "2006-01-01"          # start of the business-day grid
+  pump_halflife_bdays: 5       # lag of pump prices behind RBOB
+  exclude: [["2020-03-01", "2021-12-01"]]   # monthly obs dropped from the likelihood
+  em_iters: 100                # cold start
+  em_iters_warm: 5             # daily runs warm-start from the cached parameters
+  em_tol: 1.0e-6
+  params_max_age_days: 30      # full re-estimation after this
 
 models:
   gasoline:

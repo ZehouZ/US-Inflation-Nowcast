@@ -175,3 +175,59 @@ def _override(ov: dict, var: str, m: pd.Timestamp, draws: np.ndarray) -> np.ndar
     if "sd" in spec:
         return mean + spec["sd"] / 100 * np.random.default_rng(0).standard_normal(len(draws))
     return mean + (draws - draws.mean())
+
+
+# --------------------------------------------------------------------------
+# Mixed-frequency dynamic factor model (default)
+# --------------------------------------------------------------------------
+def run_dfm(store: DataStore, cfg: dict, asof=None, horizon: int = 0,
+            params=None, em_iters: int | None = None):
+    """Estimate (or warm-start) the DFM on data known at `asof` and return
+    joint posterior draws for every unpublished month. Returns the result and
+    the fitted parameters so callers can warm-start the next run."""
+    from .models.dfm import MixedFreqDFM
+
+    asof = pd.Timestamp(asof or pd.Timestamp.today().normalize())
+    dc = cfg.get("dfm", {})
+    sim = cfg.get("simulation", {})
+    final = asof.to_period("M").to_timestamp() + pd.DateOffset(months=horizon)
+    model = MixedFreqDFM(store, final, start=dc.get("start", "2006-01-01"),
+                         halflife_bdays=dc.get("pump_halflife_bdays", 5),
+                         exclude=dc.get("exclude", []),
+                         seasonal_years=cfg["models"]["gasoline"].get("seasonal_years", 5),
+                         overrides=cfg.get("overrides") or {})
+    iters = em_iters if em_iters is not None else dc.get("em_iters_warm" if params else "em_iters", 50)
+    params = model.em(params, iters=iters, tol=dc.get("em_tol", 1e-6))
+    sm = model.smooth(params)
+
+    targets = {}
+    for sp in model.specs:
+        if sp.kind != "M":
+            continue
+        last = max(model.published[sp.name])
+        months = [m for m in pd.date_range(last + pd.DateOffset(months=1), final, freq="MS")]
+        if months:
+            targets[sp.name] = months
+    n = int(sim.get("draws", 5000))
+    rng = np.random.default_rng(sim.get("seed", 7))
+    draws = model.draw_targets(params, sm, targets, n, rng)
+
+    # Aggregation layer: energy, headline CPI, headline PCE from component draws.
+    from .models.dfm import AGGREGATES
+    hist = {k: log_mm(store[k]) for k in set(AGGREGATES) | set(draws) if k in store}
+    paths = Paths(hist)
+    paths.sim = {k: dict(v) for k, v in draws.items()}
+    aggs = {b.target: b for b in block_specs(cfg, set(hist)) if b.target in AGGREGATES}
+    agg_summary = {}
+    for name in AGGREGATES:
+        b = aggs[name].fit(hist)
+        agg_summary[name] = b.summary()
+        last = hist[name].index.max()
+        for m in pd.date_range(last + pd.DateOffset(months=1), final, freq="MS"):
+            d = b.draw(paths, m, rng, n)
+            paths.set(name, m, _override(cfg.get("overrides") or {}, name, m, d))
+    draws = paths.sim
+    levels = {k: store[k] for k in draws if k in store}
+    res = NowcastResult(asof, draws, levels, {"dfm": model.summary(params), "aggregation": agg_summary},
+                        store.sources)
+    return res, params
