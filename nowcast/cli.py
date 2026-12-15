@@ -92,8 +92,11 @@ def cmd_backtest(args) -> None:
     full = _store(args, cfg)
     lag = cfg["release_lag_days"]
     rows, params = [], None
+    at = getattr(args, "at", "cpi") or "cpi"
+    measures = engine.HEADLINE if at == "cpi" else [v for v in engine.HEADLINE if v.startswith("pce")]
     for m in pd.date_range(args.start, args.end, freq="MS"):
-        asof = m + pd.offsets.MonthEnd(0) + pd.Timedelta(days=lag["cpi"] - 1)
+        # the day before the CPI (or PCE) release for month m
+        asof = m + pd.offsets.MonthEnd(0) + pd.Timedelta(days=lag[at] - 1)
         try:
             if model == "bridge":
                 res = engine.run(full.asof(asof, lag), cfg, asof, horizon=-1)
@@ -102,7 +105,7 @@ def cmd_backtest(args) -> None:
         except Exception as e:  # keep going; report the gap
             logging.warning("%s: %s", m.date(), e)
             continue
-        for var in engine.HEADLINE:
+        for var in measures:
             # skip months with no clean one-month change (e.g. Oct/Nov 2025)
             d = engine.monthly_log_change(full[var], var, cfg)
             pm = m - pd.DateOffset(months=1)
@@ -130,7 +133,8 @@ def cmd_backtest(args) -> None:
     print(summ.round(3).to_string())
     out = Path(cfg.get("output_dir", "outputs"))
     out.mkdir(exist_ok=True)
-    df.to_csv(out / f"backtest_{model}.csv", index=False)
+    tag = f"_{args.tag}" if getattr(args, "tag", None) else ""
+    df.to_csv(out / f"backtest_{model}_{at}{tag}.csv", index=False)
 
 
 def main(argv=None) -> None:
@@ -151,6 +155,9 @@ def main(argv=None) -> None:
     b.add_argument("--start", default="2015-01-01")
     b.add_argument("--end", default="2025-10-01")
     b.add_argument("--asof", default=None)
+    b.add_argument("--at", choices=["cpi", "pce"], default="cpi",
+                   help="nowcast the day before the CPI release (all measures) or the PCE release (PCE only)")
+    b.add_argument("--tag", default=None, help="suffix for the output file")
     b.set_defaults(func=cmd_backtest)
     args = p.parse_args(argv)
     logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING,

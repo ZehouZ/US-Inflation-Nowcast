@@ -39,6 +39,50 @@ series:
   wti:                  {freq: D, sources: [{lseg: CLc1, field: TRDPRC_1}, {fred: DCOILWTICO}]}
   spx:                  {freq: D, sources: [{lseg: .SPX, field: TRDPRC_1}, {fred: SP500}]}
 
+  # ---- Indicators: extra information for the DFM's common factor and its
+  # idiosyncratic states. Not forecast targets. Which ones the model uses is
+  # set under dfm.indicators / dfm.use_blocks below.
+  # CPI detail (out with CPI)
+  cpi_core_goods:       {freq: M, sources: [{fred: CUSR0000SACL1E}]}
+  cpi_core_services:    {freq: M, sources: [{fred: CUSR0000SASLE}]}
+  cpi_used_cars:        {freq: M, sources: [{fred: CUSR0000SETA02}]}
+  cpi_new_vehicles:     {freq: M, sources: [{fred: CUSR0000SETA01}]}
+  cpi_rent:             {freq: M, sources: [{fred: CUSR0000SEHA}]}
+  cpi_oer:              {freq: M, sources: [{fred: CUSR0000SEHC}]}
+  cpi_airfares:         {freq: M, sources: [{fred: CUSR0000SETG01}]}
+  cpi_medical_services: {freq: M, sources: [{fred: CUSR0000SAM2}]}
+  cpi_apparel:          {freq: M, sources: [{fred: CPIAPPSL}]}
+  cpi_food_home:        {freq: M, sources: [{fred: CUSR0000SAF11}]}
+  cpi_food_away:        {freq: M, sources: [{fred: CUSR0000SEFV}]}
+  cpi_electricity:      {freq: M, sources: [{fred: CUSR0000SEHF01}]}
+  cpi_utility_gas:      {freq: M, sources: [{fred: CUSR0000SEHF02}]}
+  cpi_sticky:           {freq: M, units: annualized_pct, sources: [{fred: CORESTICKM159SFRBATL}]}
+  cpi_trimmed:          {freq: M, units: annualized_pct, sources: [{fred: TRMMEANCPIM158SFRBCLE}]}
+  # PPI and import prices (PPI is out before PCE: the CPI-to-PCE translation)
+  ppi_final_demand:     {freq: M, sources: [{fred: PPIFIS}]}
+  ppi_core_goods:       {freq: M, sources: [{fred: WPSFD4131}]}
+  ppi_airline:          {freq: M, nsa: true, sources: [{fred: PCU481111481111}]}
+  ppi_physicians:       {freq: M, nsa: true, sources: [{fred: PCU62116211}]}
+  ppi_hospitals:        {freq: M, nsa: true, sources: [{fred: PCU622622}]}
+  ppi_health_insurance: {freq: M, nsa: true, sources: [{fred: PCU524114524114}]}
+  import_prices:        {freq: M, nsa: true, sources: [{fred: IR}]}
+  # Surveys, expectations, wages (surveys are out during the reference month)
+  philly_prices_paid:   {freq: M, sources: [{fred: PPCDFSA066MSFRBPHI}]}
+  philly_prices_recv:   {freq: M, sources: [{fred: PRCDFSA066MSFRBPHI}]}
+  ny_prices_paid:       {freq: M, sources: [{fred: PPCDISA066MSFRBNY}]}
+  umich_1y:             {freq: M, sources: [{fred: MICH}]}
+  cleveland_1y:         {freq: M, sources: [{fred: EXPINF1YR}]}
+  avg_hourly_earnings:  {freq: M, sources: [{fred: CES0500000003}]}
+  atlanta_wage:         {freq: M, sources: [{fred: FRBATLWGT3MMAUMHWGO}]}
+  # More daily markets (enter the DFM as complete-month averages)
+  brent:                {freq: D, sources: [{lseg: LCOc1, field: TRDPRC_1}, {fred: DCOILBRENTEU}]}
+  diesel:               {freq: D, sources: [{lseg: HOc1, field: TRDPRC_1}, {fred: DDFUELNYH}]}
+  jet_fuel:             {freq: D, sources: [{fred: DJFUELUSGULF}]}
+  usd_broad:            {freq: D, sources: [{fred: DTWEXBGS}]}
+  breakeven_5y:         {freq: D, sources: [{fred: T5YIE}]}
+  breakeven_10y:        {freq: D, sources: [{fred: T10YIE}]}
+  forward_5y5y:         {freq: D, sources: [{fred: T5YIFR}]}
+
 # Months whose published one-month change is not a clean observation. They
 # are dropped from estimation and from the filter (the level stays, so y/y
 # and later months are unaffected).
@@ -51,8 +95,9 @@ series:
 data_breaks:
   - {months: ["2025-10-01", "2025-11-01"],
      series: [cpi, cpi_core, cpi_food, cpi_energy, cpi_energy_services, cpi_shelter,
-              cpi_median, pce, pce_core]}
-  - {months: ["2026-04-01"], series: [cpi_shelter, cpi_core, cpi_median, cpi]}
+              cpi_median, pce, pce_core, cpi_sticky, cpi_trimmed]}
+  - {months: ["2026-04-01"], series: [cpi_shelter, cpi_core, cpi_median, cpi, cpi_rent, cpi_oer,
+                                      cpi_core_services, cpi_sticky, cpi_trimmed]}
 
 # BEA's September 2026 annual update stopped deflating portfolio management
 # with the PPI, so the S&P 500 no longer drives that line of core PCE.
@@ -76,6 +121,22 @@ release_lag_days:
   cpi: 12        # CPI for month m is out ~12 days after month end
   pce: 28        # PCE for month m is out ~4 weeks after month end
   cpi_median: 13
+  cpi_sticky: 13
+  cpi_trimmed: 13
+  ppi_final_demand: 14
+  ppi_core_goods: 14
+  ppi_airline: 14
+  ppi_physicians: 14
+  ppi_hospitals: 14
+  ppi_health_insurance: 14
+  import_prices: 16
+  avg_hourly_earnings: 5     # jobs report, first Friday
+  atlanta_wage: 14
+  umich_1y: 0                # final reading, last Friday of the month
+  cleveland_1y: -15          # mid reference month
+  philly_prices_paid: -12    # third Thursday of the reference month
+  philly_prices_recv: -12
+  ny_prices_paid: -15        # Empire survey, mid reference month
 
 dfm:
   start: "2006-01-01"          # start of the business-day grid
@@ -85,6 +146,49 @@ dfm:
   em_iters_warm: 5             # daily runs warm-start from the cached parameters
   em_tol: 1.0e-6
   params_max_age_days: 30      # full re-estimation after this
+  # Indicators load on the listed states (f, f1 = common factor; core, shelter,
+  # food, es, pce = idiosyncratic parts of the targets) with free loadings and
+  # their own measurement noise; they are standardized first. transform:
+  # logdiff (100 x log m/m), level, or diff. Daily series enter as averages of
+  # complete months. A block is used only if it is in use_blocks.
+  use_blocks: [cpi_detail, ppi, surveys, markets]
+  indicators:
+    cpi_core_goods:       {block: cpi_detail, loads: [f, f1, core]}
+    cpi_core_services:    {block: cpi_detail, loads: [f, f1, core, shelter]}
+    cpi_used_cars:        {block: cpi_detail, loads: [f, f1, core]}
+    cpi_new_vehicles:     {block: cpi_detail, loads: [f, f1, core]}
+    cpi_rent:             {block: cpi_detail, loads: [f, f1, shelter]}
+    cpi_oer:              {block: cpi_detail, loads: [f, f1, shelter]}
+    cpi_airfares:         {block: cpi_detail, loads: [f, f1, core, pce]}
+    cpi_medical_services: {block: cpi_detail, loads: [f, f1, core, pce]}
+    cpi_apparel:          {block: cpi_detail, loads: [f, f1, core]}
+    cpi_food_home:        {block: cpi_detail, loads: [f, f1, food]}
+    cpi_food_away:        {block: cpi_detail, loads: [f, f1, food]}
+    cpi_electricity:      {block: cpi_detail, loads: [es]}
+    cpi_utility_gas:      {block: cpi_detail, loads: [dH1, es]}
+    cpi_sticky:           {block: cpi_detail, loads: [f, f1, core, shelter]}
+    cpi_trimmed:          {block: cpi_detail, loads: [f, f1, core, shelter]}
+    ppi_final_demand:     {block: ppi, loads: [f, f1, dG]}
+    ppi_core_goods:       {block: ppi, loads: [f, f1, core]}
+    ppi_airline:          {block: ppi, loads: [f, f1, pce]}
+    ppi_physicians:       {block: ppi, loads: [f, f1, pce]}
+    ppi_hospitals:        {block: ppi, loads: [f, f1, pce]}
+    ppi_health_insurance: {block: ppi, loads: [f, f1, pce]}
+    import_prices:        {block: ppi, loads: [f, f1, dG]}
+    philly_prices_paid:   {block: surveys, loads: [f, f1], transform: level}
+    philly_prices_recv:   {block: surveys, loads: [f, f1], transform: level}
+    ny_prices_paid:       {block: surveys, loads: [f, f1], transform: level}
+    umich_1y:             {block: surveys, loads: [f, f1], transform: diff}
+    cleveland_1y:         {block: surveys, loads: [f, f1], transform: diff}
+    avg_hourly_earnings:  {block: surveys, loads: [f, f1]}
+    atlanta_wage:         {block: surveys, loads: [f, f1], transform: level}
+    brent:                {block: markets, loads: [f, f1, dG]}
+    diesel:               {block: markets, loads: [f, f1, dG]}
+    jet_fuel:             {block: markets, loads: [f, f1, dG]}
+    usd_broad:            {block: markets, loads: [f, f1]}
+    breakeven_5y:         {block: markets, loads: [f, f1, dG], transform: diff}
+    breakeven_10y:        {block: markets, loads: [f, f1], transform: diff}
+    forward_5y5y:         {block: markets, loads: [f, f1], transform: diff}
 
 models:
   gasoline:

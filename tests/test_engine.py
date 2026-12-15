@@ -89,3 +89,24 @@ def test_asof_masks_unreleased(cfg):
     store = make_store("2026-12-14").asof("2026-12-05", cfg["release_lag_days"])
     assert store["cpi"].index.max() == pd.Timestamp("2026-10-01")
     assert store["rbob"].index.max() <= pd.Timestamp("2026-12-05")
+
+
+def test_indicator_series_transforms():
+    import numpy as np
+    import pandas as pd
+    from nowcast.engine import indicator_series
+    cfg = {"series": {"x": {"freq": "M"}, "lv": {"freq": "M"}, "d": {"freq": "D"}, "ns": {"freq": "M", "nsa": True}},
+           "dfm": {"indicators": {"lv": {"transform": "level"}, "d": {"transform": "logdiff"}}}}
+    idx = pd.date_range("2020-01-01", periods=60, freq="MS")
+    x = pd.Series(100 * 1.01 ** np.arange(60), index=idx)
+    assert np.allclose(indicator_series(x, "x", cfg), 100 * np.log(1.01))
+    assert indicator_series(x, "lv", cfg).equals(x)
+    # daily: complete-month averages only
+    days = pd.bdate_range("2024-01-01", "2024-03-15")
+    dd = pd.Series(np.exp(np.arange(len(days)) * 0.001), index=days)
+    out = indicator_series(dd, "d", cfg)
+    assert out.index.max() == pd.Timestamp("2024-02-01")
+    # NSA: month-of-year pattern removed
+    seas = pd.Series(np.where(idx.month == 7, 1.05, 1.0), index=idx).cumprod() * 100
+    ns = indicator_series(seas, "ns", cfg)
+    assert ns.std() < 1e-6

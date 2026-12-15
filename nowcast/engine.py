@@ -41,6 +41,33 @@ def break_months(cfg: dict | None, name: str) -> set[pd.Timestamp]:
     return out
 
 
+def indicator_series(s: pd.Series, name: str, cfg: dict) -> pd.Series:
+    """Monthly indicator in model units (see dfm.indicators in the config):
+    daily series become complete-month averages; then logdiff (100 x log m/m),
+    level or diff; NSA series lose their month-of-year means."""
+    spec = cfg["series"].get(name, {})
+    ic = (cfg.get("dfm", {}).get("indicators") or {}).get(name, {})
+    tr = ic.get("transform", "logdiff")
+    s = s.dropna()
+    if spec.get("freq") in ("D", "W"):
+        last = s.index.max()
+        s = s.groupby(s.index.to_period("M")).mean()
+        s.index = s.index.to_timestamp()
+        if len(s) and last < s.index[-1] + pd.offsets.MonthEnd(0) - pd.Timedelta(days=3):
+            s = s.iloc[:-1]  # month not complete yet
+    if tr == "logdiff":
+        x = 100 * monthly_log_change(s, name, cfg)
+    else:
+        full = s.reindex(pd.date_range(s.index.min(), s.index.max(), freq="MS"))
+        x = (full.diff() if tr == "diff" else full)
+        bad = [m for m in break_months(cfg, name) if m in x.index]
+        x[bad] = np.nan
+        x = x.dropna()
+    if spec.get("nsa") and len(x) > 36:
+        x = x - x.groupby(x.index.month).transform("mean") + x.mean()
+    return x
+
+
 def monthly_log_change(s: pd.Series, name: str = "", cfg: dict | None = None) -> pd.Series:
     """One-month log change of a monthly index. A month missing from the
     source (e.g. October 2025 CPI, never published) leaves NaN for itself and
@@ -280,13 +307,16 @@ def run_dfm(store: DataStore, cfg: dict, asof=None, horizon: int = 0,
                          exclude=dc.get("exclude", []),
                          seasonal_years=cfg["models"]["gasoline"].get("seasonal_years", 5),
                          overrides=cfg.get("overrides") or {}, cfg=cfg)
+    if params is not None and set(params.theta) != {sp.name for sp in model.specs}:
+        log.info("series set changed since the cached parameters: full re-estimation")
+        params = None
     iters = em_iters if em_iters is not None else dc.get("em_iters_warm" if params else "em_iters", 50)
     params = model.em(params, iters=iters, tol=dc.get("em_tol", 1e-6))
     sm = model.smooth(params)
 
     targets = {}
     for sp in model.specs:
-        if sp.kind != "M":
+        if sp.kind != "M" or sp.indicator:
             continue
         last = max(model.published[sp.name])
         months = [m for m in pd.date_range(last + pd.DateOffset(months=1), final, freq="MS")]
@@ -297,12 +327,15 @@ def run_dfm(store: DataStore, cfg: dict, asof=None, horizon: int = 0,
     draws = model.draw_targets(params, sm, targets, n, rng)
 
     # Aggregation layer: energy, headline CPI, headline PCE from component draws.
-    from .models.dfm import AGGREGATES
-    hist = {k: monthly_log_change(store[k], k, cfg) for k in set(AGGREGATES) | set(draws) if k in store}
+    from .models.dfm import AGGREGATES, SPECS
+    SPEC_NAMES = [sp.name for sp in SPECS if sp.kind == "M"]
+    idents = identity_aggregators(cfg)
+    comps = {k for ident in idents.values() for k in ident.weights}
+    hist = {k: monthly_log_change(store[k], k, cfg)
+            for k in set(AGGREGATES) | set(draws) | comps | set(SPEC_NAMES) if k in store}
     paths = Paths(hist)
     paths.sim = {k: dict(v) for k, v in draws.items()}
     levels_all = {k: store[k] for k in hist}
-    idents = identity_aggregators(cfg)
     aggs = {b.target: b for b in block_specs(cfg, set(hist)) if b.target in AGGREGATES}
     agg_summary = {}
     for name in AGGREGATES:

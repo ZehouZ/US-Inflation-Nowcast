@@ -66,6 +66,7 @@ class SeriesSpec:
     fixed: dict[str, float] = field(default_factory=dict)
     cov: list[str] = field(default_factory=lambda: ["const"])
     r_fixed: float | None = None  # fixed measurement variance (None = estimate)
+    indicator: bool = False       # extra information only, never a target
 
 
 SPECS = [
@@ -111,6 +112,11 @@ class MixedFreqDFM:
             # portfolio-management prices; core PCE no longer loads on the S&P.
             self.specs = [SeriesSpec(**{**sp.__dict__, "free": [r for r in sp.free if r != "dS"]})
                           for sp in self.specs]
+        dc = self.cfg.get("dfm", {})
+        blocks = set(dc.get("use_blocks") or [])
+        for name, ic in (dc.get("indicators") or {}).items():
+            if ic.get("block") in blocks and name in store and len(store[name].dropna()) > 24:
+                self.specs.append(SeriesSpec(name, "M", list(ic["loads"]), indicator=True))
         need = {"rbob", "retail_gas", "cpi_gas_sa", "cpi_core", "pce_core"}
         missing = need - {s.name for s in self.specs}
         if missing:
@@ -155,6 +161,19 @@ class MixedFreqDFM:
                 ix = pos.reindex(x.index, method="bfill") if sp.kind == "W" else pos.reindex(x.index)
                 ok = ix.notna().to_numpy()
                 Y[ix[ok].astype(int).to_numpy(), j] = x.to_numpy()[ok]
+            elif sp.indicator:
+                from ..engine import indicator_series
+                x = indicator_series(store[sp.name], sp.name, self.cfg)
+                x = x[(x.index >= self.days[0]) & (x.index <= self.final_month)]
+                ok = ~x.index.to_series().apply(lambda m: any(
+                    pd.Timestamp(a) <= m <= pd.Timestamp(b) for a, b in exclude)).to_numpy()
+                mu, sd = x[ok].mean(), x[ok].std()
+                x = (x - mu) / (sd if sd > 0 else 1.0)  # standardized
+                self.published[sp.name] = set(x.index)
+                for m, v in x.items():
+                    if m in self.month_end_ix and not any(pd.Timestamp(a) <= m <= pd.Timestamp(b)
+                                                          for a, b in exclude):
+                        Y[self.month_end_ix[m], j] = v
             else:
                 from ..engine import monthly_log_change
                 x = 100 * monthly_log_change(s, sp.name, self.cfg)
