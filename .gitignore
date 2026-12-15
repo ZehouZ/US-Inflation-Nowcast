@@ -6,3 +6,5 @@ outputs/*
 !outputs/.gitkeep
 .pytest_cache/
 *.egg-info/
+lseg-data.config.json
+.venv/
