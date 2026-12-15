@@ -96,26 +96,31 @@ series:
   coffee:               {freq: D, sources: [{lseg: KCc1}]}
   sugar:                {freq: D, sources: [{lseg: SBc1}]}
   copper:               {freq: D, sources: [{lseg: HGc1}]}
-  steel_hrc:            {freq: D, sources: [{lseg: HRCc1}], lseg_search: "CME US midwest hot rolled coil steel futures"}
-  lumber:               {freq: D, sources: [{lseg: LBRc1}], lseg_search: "CME lumber futures"}
+  steel_hrc:            {freq: D, sources: [{lseg: HRCc1}]}
+  lumber:               {freq: D, sources: [{lseg: LXRc1}]}   # history only from 2022-08
   baltic_dry:           {freq: D, sources: [{lseg: .BADI}]}
   usdcny:               {freq: D, sources: [{lseg: CNY=}]}
   usdmxn:               {freq: D, sources: [{lseg: MXN=}]}
+  # Not found on this LSEG entitlement (2026-12-15 check): Manheim, ISM
+  # services, NFIB, Zillow. Kept so a code can be added later.
   manheim:              {freq: M, sources: [], lseg_search: "Manheim used vehicle value index"}
-  ism_mfg_prices:       {freq: M, sources: [], lseg_search: "ISM manufacturing prices paid index"}
+  ism_mfg_prices:       {freq: M, sources: [{lseg: aUSNAPMP/A, interval: monthly}]}
   ism_services_prices:  {freq: M, sources: [], lseg_search: "ISM services prices index"}
   nfib_price_plans:     {freq: M, sources: [], lseg_search: "NFIB small business price plans"}
   zillow_rent:          {freq: M, sources: [], lseg_search: "Zillow observed rent index US"}
 
 # Not model inputs: market prices for the comparison layer (model vs market).
 # check_lseg.py looks these up so the codes can be pinned down.
+# Codes found by scripts/check_lseg.py on 2026-12-15 (contributor variants of
+# the swaps: =ICAP, =TWEB, =TRNY, =TTKL, =CALP).
 market_layer:
-  cpi_swap_1y:      {lseg_search: "USD CPI zero coupon inflation swap 1 year"}
-  cpi_swap_2y:      {lseg_search: "USD CPI zero coupon inflation swap 2 year"}
-  cpi_fixing_swaps: {lseg_search: "US CPI fixing swap"}
-  cpi_consensus:    {lseg_search: "US CPI MoM Reuters poll"}
-  core_cpi_consensus: {lseg_search: "US core CPI MoM Reuters poll"}
-  core_pce_consensus: {lseg_search: "US core PCE price index MoM Reuters poll"}
+  cpi_swap_1y:      {lseg: "USCPIZ1Y="}
+  cpi_swap_2y:      {lseg: "USCPIZ2Y="}
+  cpi_fixing_swaps: {lseg: ["USCPIF16=ICAP", "USCPIF15=GCMN", "USCPIZF16=ICAP", "USCPIZF15=GCMN"]}
+  cpi_consensus:    {lseg: "USCPI=ECI"}     # Reuters poll, CPI m/m (actual: aUSCPIAR)
+  core_cpi_consensus: {lseg: "USCPF=ECI"}   # Reuters poll, core CPI m/m (actual: aUSCPFAR)
+  median_cpi_consensus: {lseg: "USCCPI=ECI"}
+  core_pce_consensus: {lseg_search: "US core PCE price index MoM Reuters poll"}  # only actual aUSPCEMAR found
 
 # Months whose published one-month change is not a clean observation. They
 # are dropped from estimation and from the filter (the level stays, so y/y

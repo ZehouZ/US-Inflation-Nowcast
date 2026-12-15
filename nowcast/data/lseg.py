@@ -35,18 +35,38 @@ def _pick(df: pd.DataFrame, field: str | None) -> pd.Series:
     return num.iloc[:, 0]
 
 
-def fetch(ric: str, field: str | None = "TRDPRC_1", start: str = "2000-01-01",
-          interval: str = "daily") -> pd.Series:
-    ld = _ld()
+def _window(ld, ric, field, interval, start, end):
     try:
-        df = ld.get_history(universe=ric, fields=[field] if field else None, interval=interval, start=start)
+        df = ld.get_history(universe=ric, fields=[field] if field else None, interval=interval,
+                            start=start, end=end)
     except Exception:
         df = None
     if df is None or df.empty:  # field not offered for this RIC: take what it has
-        df = ld.get_history(universe=ric, interval=interval, start=start)
-    if df is None or df.empty:
+        try:
+            df = ld.get_history(universe=ric, interval=interval, start=start, end=end)
+        except Exception:
+            df = None
+    return None if df is None or df.empty else _pick(df, field).dropna()
+
+
+def fetch(ric: str, field: str | None = "TRDPRC_1", start: str = "2000-01-01",
+          interval: str = "daily", years_per_call: int = 5) -> pd.Series:
+    """Full history. get_history needs an explicit end date (without one it
+    returns only the last ~20 rows), and long single requests time out, so
+    history is pulled in windows of a few years."""
+    ld = _ld()
+    t0, end = pd.Timestamp(start), pd.Timestamp.today().normalize() + pd.Timedelta(days=1)
+    parts = []
+    while t0 < end:
+        t1 = min(t0 + pd.DateOffset(years=years_per_call), end)
+        x = _window(ld, ric, field, interval, f"{t0:%Y-%m-%d}", f"{t1:%Y-%m-%d}")
+        if x is not None:
+            parts.append(x)
+        t0 = t1
+    if not parts:
         raise RuntimeError(f"LSEG returned nothing for {ric}")
-    s = _pick(df, field).dropna()
+    s = pd.concat(parts)
+    s = s[~s.index.duplicated(keep="last")]
     s.index = pd.DatetimeIndex(s.index).tz_localize(None).normalize()
     s.name = ric
     return s.sort_index()

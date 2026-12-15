@@ -38,7 +38,8 @@ def main() -> None:
         if not spec.get("sources") and spec.get("lseg_search"):
             searches.append((name, spec["lseg_search"]))
     for name, spec in (cfg.get("market_layer") or {}).items():
-        searches.append((f"market_layer.{name}", spec["lseg_search"]))
+        if spec.get("lseg_search"):
+            searches.append((f"market_layer.{name}", spec["lseg_search"]))
 
     lines += ["", "## Search results for codes still to pin down", ""]
     for name, q in searches:
