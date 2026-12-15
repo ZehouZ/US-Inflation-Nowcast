@@ -151,7 +151,12 @@ dfm:
   # their own measurement noise; they are standardized first. transform:
   # logdiff (100 x log m/m), level, or diff. Daily series enter as averages of
   # complete months. A block is used only if it is in use_blocks.
-  use_blocks: [cpi_detail, ppi, surveys, markets]
+  # Real-data backtest 2018 to Oct 2026, ex 2020-22 (RMSE, pp of m/m):
+  #   ppi lowers core PCE error on the day before PCE from 0.065 to 0.057
+  #   (Diebold-Mariano t = -3.4); ppi + markets is the best DFM on CPI day
+  #   too. cpi_detail and surveys made core CPI worse (cpi_detail DM t = +2.4),
+  #   so they are off; switch them on to experiment.
+  use_blocks: [ppi, markets]
   indicators:
     cpi_core_goods:       {block: cpi_detail, loads: [f, f1, core]}
     cpi_core_services:    {block: cpi_detail, loads: [f, f1, core, shelter]}
