@@ -102,9 +102,15 @@ class Params:
 class MixedFreqDFM:
     def __init__(self, store, final_month: pd.Timestamp, start: str = "2006-01-01",
                  halflife_bdays: float = 5.0, exclude: list | None = None,
-                 seasonal_years: int = 5, overrides: dict | None = None):
+                 seasonal_years: int = 5, overrides: dict | None = None, cfg: dict | None = None):
         self.final_month = final_month
+        self.cfg = cfg or {}
         self.specs = [s for s in SPECS if s.name in store]
+        if not self.cfg.get("spx_in_core_pce", False):
+            # BEA's 2026 annual update cut the PPI link from equities to
+            # portfolio-management prices; core PCE no longer loads on the S&P.
+            self.specs = [SeriesSpec(**{**sp.__dict__, "free": [r for r in sp.free if r != "dS"]})
+                          for sp in self.specs]
         need = {"rbob", "retail_gas", "cpi_gas_sa", "cpi_core", "pce_core"}
         missing = need - {s.name for s in self.specs}
         if missing:
@@ -150,7 +156,8 @@ class MixedFreqDFM:
                 ok = ix.notna().to_numpy()
                 Y[ix[ok].astype(int).to_numpy(), j] = x.to_numpy()[ok]
             else:
-                x = 100 * np.log(s).diff().dropna()
+                from ..engine import monthly_log_change
+                x = 100 * monthly_log_change(s, sp.name, self.cfg)
                 self.published[sp.name] = set(x.index)
                 for m, v in x.items():
                     if m in self.month_end_ix and not any(pd.Timestamp(a) <= m <= pd.Timestamp(b)

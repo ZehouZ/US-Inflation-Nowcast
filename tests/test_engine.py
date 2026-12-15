@@ -30,9 +30,25 @@ def test_bridges_recover_synthetic_structure(result):
     m = result.models
     assert m["gasoline"]["bridge_slope"] == pytest.approx(1.05, abs=0.1)
     assert m["gasoline"]["passthrough_k"] == pytest.approx(1.0, abs=0.15)
-    c = m["cpi"]["coef"]
-    assert c["cpi_core_l0"] == pytest.approx(0.8, abs=0.05)
-    assert m["pce_core"]["coef"]["spx_l0"] == pytest.approx(0.04, abs=0.02)
+    # headline is a relative-importance identity; synthetic weights (80/13.5/6.5)
+    # are close to BLS's, so the identity residual is small
+    assert m["cpi"]["resid_sd_bp"] < 5
+    # the S&P channel into core PCE is off by default (BEA 2026 method change)
+    assert not any(k.startswith("spx") for k in m["pce_core"]["coef"])
+
+
+def test_spx_channel_can_be_switched_back_on(cfg):
+    c = {**cfg, "spx_in_core_pce": True}
+    r = engine.run(make_store("2026-12-14"), c, "2026-12-14")
+    assert r.models["pce_core"]["coef"]["spx_l0"] == pytest.approx(0.04, abs=0.02)
+
+
+def test_missing_month_is_not_a_one_month_change():
+    s = pd.Series([100.0, 101.0, 103.0], index=pd.to_datetime(["2025-09-01", "2025-11-01", "2025-12-01"]))
+    d = engine.monthly_log_change(s)
+    assert list(d.index) == [pd.Timestamp("2025-12-01")]  # Nov (a 2-month change) dropped
+    cfg = {"data_breaks": [{"months": ["2025-12-01"], "series": ["x"]}]}
+    assert engine.monthly_log_change(s, "x", cfg).empty
 
 
 def test_known_cpi_feeds_pce_bridge_without_cpi_noise(result):

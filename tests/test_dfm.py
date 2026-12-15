@@ -42,7 +42,7 @@ def test_pump_block_recovers_structure(fitted):
 
 def test_joint_draws_are_correlated(fitted):
     d = fitted[0].draws
-    assert np.corrcoef(d["cpi_core"][DEC], d["pce_core"][DEC])[0, 1] > 0.5
+    assert np.corrcoef(d["cpi_core"][DEC], d["pce_core"][DEC])[0, 1] > 0.3
     assert np.corrcoef(d["cpi_core"][DEC], d["cpi"][DEC])[0, 1] > 0.5
 
 

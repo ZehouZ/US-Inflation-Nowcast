@@ -30,6 +30,12 @@ class Paths:
             return self.sim[var][month]
         if self.known(var, month):
             return float(self.hist[var][month])
+        # interior gap (a data break such as Oct/Nov 2025): only reached when a
+        # lagged regressor points at it, so interpolate the published changes
+        s = self.hist.get(var)
+        if s is not None and len(s.dropna()) and s.dropna().index[0] < month < s.dropna().index[-1]:
+            full = s.reindex(s.index.union([month])).sort_index()
+            return float(full.interpolate(method="time")[month])
         raise KeyError(f"{var} {month:%Y-%m} neither published nor simulated")
 
     def set(self, var: str, month: pd.Timestamp, draws: np.ndarray) -> None:

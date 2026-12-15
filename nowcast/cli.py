@@ -103,11 +103,14 @@ def cmd_backtest(args) -> None:
             logging.warning("%s: %s", m.date(), e)
             continue
         for var in engine.HEADLINE:
-            if m not in res.draws.get(var, {}) or m not in full[var].index:
+            # skip months with no clean one-month change (e.g. Oct/Nov 2025)
+            d = engine.monthly_log_change(full[var], var, cfg)
+            pm = m - pd.DateOffset(months=1)
+            if m not in res.draws.get(var, {}) or m not in d.index or pm not in d.index:
                 continue
             x = 100 * np.expm1(res.draws[var][m])
-            actual = 100 * np.expm1(np.log(full[var]).diff()[m])
-            prev = 100 * np.expm1(np.log(full[var]).diff()[m - pd.DateOffset(months=1)])
+            actual = 100 * np.expm1(d[m])
+            prev = 100 * np.expm1(d[pm])
             rows.append({"month": m, "measure": var, "actual": actual, "nowcast": x.mean(),
                          "naive": prev, "pit": (x < actual).mean(),
                          "p_print": (np.round(x, 1) == round(actual, 1)).mean()})

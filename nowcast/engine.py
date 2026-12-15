@@ -33,6 +33,27 @@ def log_mm(s: pd.Series) -> pd.Series:
     return np.log(s).diff().dropna()
 
 
+def break_months(cfg: dict | None, name: str) -> set[pd.Timestamp]:
+    out = set()
+    for b in (cfg or {}).get("data_breaks") or []:
+        if name in b.get("series", []):
+            out |= {pd.Timestamp(m) for m in b["months"]}
+    return out
+
+
+def monthly_log_change(s: pd.Series, name: str = "", cfg: dict | None = None) -> pd.Series:
+    """One-month log change of a monthly index. A month missing from the
+    source (e.g. October 2025 CPI, never published) leaves NaN for itself and
+    the month after, instead of a multi-month change labelled as one month.
+    Months listed under `data_breaks` for this series are dropped too."""
+    s = s.dropna()
+    full = s.reindex(pd.date_range(s.index.min(), s.index.max(), freq="MS"))
+    d = np.log(full).diff()
+    bad = [m for m in break_months(cfg, name) if m in d.index]
+    d[bad] = np.nan
+    return d.dropna()
+
+
 def monthly_avg_hold(daily: pd.Series, through: pd.Timestamp) -> pd.Series:
     """Monthly average of a daily price, holding the last print flat to the end
     of `through`'s month (martingale assumption for the unobserved days)."""
@@ -63,9 +84,70 @@ def block_specs(cfg: dict, have: set[str]) -> list[Bridge]:
                        ("cpi_shelter", 0), ("jan", 0)], "core_cpi"),
         B("cpi_median", [("cpi_core", 0)], "core_cpi"),
         B("cpi", [("cpi_core", 0), ("cpi_food", 0), ("cpi_energy", 0)], "headline_cpi"),
-        B("pce_core", [("cpi_core", 0), ("spx", 0), ("spx", 1), ("jan", 0)], "core_pce"),
+        B("pce_core", [("cpi_core", 0), *([("spx", 0), ("spx", 1)] if cfg.get("spx_in_core_pce") else []),
+                       ("jan", 0)], "core_pce"),
         B("pce", [("pce_core", 0), ("cpi_food", 0), ("cpi_energy", 0)], "headline_pce"),
     ]
+
+
+class WeightedIdentity:
+    """Aggregate as a relative-importance identity:
+        P_t/P_{t-1} - 1 = sum_i w_{i,t-1} (P_i,t/P_i,t-1 - 1) + e_t,
+    with w_{i,t-1} = w_i,base * (P_i,t-1/P_i,base) / (P_t-1/P_base), i.e. BLS
+    weights rolled forward (and backward) by relative price changes. e_t
+    (rounding, chaining, items outside the listed components) is bootstrapped
+    from recent history."""
+
+    def __init__(self, target: str, weights: dict[str, float], base: str, window: int = 72):
+        self.target, self.weights, self.base, self.window = target, weights, pd.Timestamp(base), window
+
+    def _w(self, levels: dict[str, pd.Series], month: pd.Timestamp) -> dict[str, float]:
+        prev = month - pd.DateOffset(months=1)
+
+        def lvl(k, m):
+            s = levels[k].dropna()
+            return float(s[s.index <= m].iloc[-1])  # last known level if m not yet published
+        tot = sum(self.weights.values())
+        rel_all = lvl(self.target, prev) / lvl(self.target, self.base)
+        w = {k: v / tot * (lvl(k, prev) / lvl(k, self.base)) / rel_all for k, v in self.weights.items()}
+        z = sum(w.values())  # renormalize: components listed may not span the whole index exactly
+        return {k: v / z for k, v in w.items()}
+
+    def fit(self, hist: dict[str, pd.Series], levels: dict[str, pd.Series]) -> "WeightedIdentity":
+        y = hist[self.target].dropna()
+        rows = []
+        for m in y.index[-self.window * 2:]:
+            if all(m in hist[k].index for k in self.weights):
+                w = self._w(levels, m)
+                x = sum(w[k] * np.expm1(hist[k][m]) for k in self.weights)
+                rows.append(np.expm1(y[m]) - x)
+        self.resid = np.array(rows[-self.window:])
+        self.levels = levels
+        return self
+
+    def draw(self, paths: Paths, month: pd.Timestamp, rng, n: int) -> np.ndarray:
+        w = self._w(self.levels, month)
+        x = sum(w[k] * np.expm1(paths.get(k, month)) for k in self.weights)
+        return np.log1p(x + rng.choice(self.resid, size=n))
+
+    def summary(self) -> dict:
+        return {"target": self.target, "identity_weights_pct": {k: round(v, 3) for k, v in self.weights.items()},
+                "resid_mean_bp": round(1e4 * float(self.resid.mean()), 2),
+                "resid_sd_bp": round(1e4 * float(self.resid.std()), 2), "nobs": len(self.resid)}
+
+
+def identity_aggregators(cfg: dict) -> dict[str, WeightedIdentity]:
+    ri = cfg.get("relative_importance")
+    if not ri:
+        return {}
+    base = ri["base_month"]
+    w = cfg["models"].get("headline_cpi", {}).get("window_months", 72)
+    return {
+        "cpi_energy": WeightedIdentity("cpi_energy", {"cpi_gas_sa": ri["cpi_energy"] - ri["cpi_energy_services"],
+                                                      "cpi_energy_services": ri["cpi_energy_services"]}, base, w),
+        "cpi": WeightedIdentity("cpi", {"cpi_core": ri["cpi_core"], "cpi_food": ri["cpi_food"],
+                                        "cpi_energy": ri["cpi_energy"]}, base, w),
+    }
 
 
 @dataclass
@@ -119,7 +201,7 @@ def run(store: DataStore, cfg: dict, asof=None, horizon: int = 0) -> NowcastResu
     monthly = [k for k in ("cpi", "cpi_core", "cpi_food", "cpi_energy", "cpi_gas_sa", "cpi_gas_nsa",
                            "cpi_energy_services", "cpi_shelter", "cpi_median", "pce", "pce_core")
                if k in store]
-    hist = {k: log_mm(store[k]) for k in monthly}
+    hist = {k: monthly_log_change(store[k], k, cfg) for k in monthly}
     for k, name in (("henry_hub", "hh"), ("spx", "spx")):
         if k in store:
             hist[name] = log_mm(monthly_avg_hold(store[k], final))
@@ -132,7 +214,9 @@ def run(store: DataStore, cfg: dict, asof=None, horizon: int = 0) -> NowcastResu
                         gcfg.get("window_months", 180), sim.get("gas_vol_window_days", 60))
     gas.fit(store["retail_gas"], store["rbob"] if "rbob" in store else None,
             hist["cpi_gas_nsa"], hist["cpi_gas_sa"])
-    bridges = [b.fit(hist) for b in block_specs(cfg, have)]
+    idents = identity_aggregators(cfg)
+    bridges = [idents[b.target].fit(hist, levels) if b.target in idents else b.fit(hist)
+               for b in block_specs(cfg, have)]
     models = {"gasoline": gas.summary(), **{b.target: b.summary() for b in bridges}}
 
     # ---- Walk forward ----
@@ -195,7 +279,7 @@ def run_dfm(store: DataStore, cfg: dict, asof=None, horizon: int = 0,
                          halflife_bdays=dc.get("pump_halflife_bdays", 5),
                          exclude=dc.get("exclude", []),
                          seasonal_years=cfg["models"]["gasoline"].get("seasonal_years", 5),
-                         overrides=cfg.get("overrides") or {})
+                         overrides=cfg.get("overrides") or {}, cfg=cfg)
     iters = em_iters if em_iters is not None else dc.get("em_iters_warm" if params else "em_iters", 50)
     params = model.em(params, iters=iters, tol=dc.get("em_tol", 1e-6))
     sm = model.smooth(params)
@@ -214,13 +298,15 @@ def run_dfm(store: DataStore, cfg: dict, asof=None, horizon: int = 0,
 
     # Aggregation layer: energy, headline CPI, headline PCE from component draws.
     from .models.dfm import AGGREGATES
-    hist = {k: log_mm(store[k]) for k in set(AGGREGATES) | set(draws) if k in store}
+    hist = {k: monthly_log_change(store[k], k, cfg) for k in set(AGGREGATES) | set(draws) if k in store}
     paths = Paths(hist)
     paths.sim = {k: dict(v) for k, v in draws.items()}
+    levels_all = {k: store[k] for k in hist}
+    idents = identity_aggregators(cfg)
     aggs = {b.target: b for b in block_specs(cfg, set(hist)) if b.target in AGGREGATES}
     agg_summary = {}
     for name in AGGREGATES:
-        b = aggs[name].fit(hist)
+        b = idents[name].fit(hist, levels_all) if name in idents else aggs[name].fit(hist)
         agg_summary[name] = b.summary()
         last = hist[name].index.max()
         for m in pd.date_range(last + pd.DateOffset(months=1), final, freq="MS"):

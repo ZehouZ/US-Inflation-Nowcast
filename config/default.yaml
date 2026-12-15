@@ -39,6 +39,37 @@ series:
   wti:                  {freq: D, sources: [{lseg: CLc1, field: TRDPRC_1}, {fred: DCOILWTICO}]}
   spx:                  {freq: D, sources: [{lseg: .SPX, field: TRDPRC_1}, {fred: SP500}]}
 
+# Months whose published one-month change is not a clean observation. They
+# are dropped from estimation and from the filter (the level stays, so y/y
+# and later months are unaffected).
+#  - 2025-10: no CPI was collected (federal shutdown); Nov 2025 is in effect a
+#    two-month change, BEA interpolated October PCE, and the Cleveland median
+#    split the two-month change evenly.
+#  - 2026-04: shelter used the sixth root of the 12-month change to catch up
+#    the October 2025 carry-forward (BLS called it atypical); this spills into
+#    core, median and headline.
+data_breaks:
+  - {months: ["2025-10-01", "2025-11-01"],
+     series: [cpi, cpi_core, cpi_food, cpi_energy, cpi_energy_services, cpi_shelter,
+              cpi_median, pce, pce_core]}
+  - {months: ["2026-04-01"], series: [cpi_shelter, cpi_core, cpi_median, cpi]}
+
+# BEA's September 2026 annual update stopped deflating portfolio management
+# with the PPI, so the S&P 500 no longer drives that line of core PCE.
+# Keep this off unless post-update data show the link survives.
+spx_in_core_pce: false
+
+# CPI-U relative importance, December 2025 (BLS), used to aggregate headline
+# and energy CPI as identities. Update each February when BLS publishes new
+# weights. Other energy (fuel oil etc.) moves with gasoline.
+relative_importance:
+  base_month: "2025-12-01"
+  cpi_core: 79.919
+  cpi_food: 13.698
+  cpi_energy: 6.383
+  cpi_gas: 2.895
+  cpi_energy_services: 3.262
+
 # Approximate release lags, used only to mask data in pseudo-real-time backtests.
 # Live runs simply use whatever the sources have published.
 release_lag_days:
