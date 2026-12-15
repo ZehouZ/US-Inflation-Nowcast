@@ -46,6 +46,27 @@ key. Schedule it after the EIA Monday survey and after the energy settle, e.g.
 30 18 * * 1-5  cd ~/US-Inflation-Nowcast && python -m nowcast run >> outputs/run.log 2>&1
 ```
 
+## LSEG on your machine
+
+With Workspace open, LSEG takes over the daily energy prices (fresher than FRED)
+and adds food and metals futures, FX, freight and, once their codes are pinned
+down, Manheim, ISM prices, NFIB price plans and Zillow rents (see the
+"LSEG only" section of `config/default.yaml`).
+
+```bash
+pip install -e ".[lseg,dev]"
+python scripts/check_lseg.py          # which codes work with your entitlements -> outputs/lseg_check.md
+python scripts/compare_blocks.py "ppi,markets" "ppi,markets,lseg_food" \
+    "ppi,markets,lseg_goods" "ppi,markets,lseg_used_cars" "ppi,markets,lseg_surveys" \
+    "ppi,markets,lseg_shelter"         # real-data backtest per block -> outputs/compare_blocks.csv
+```
+
+`check_lseg.py` also searches LSEG for series without a verified code and for
+the market-layer items (CPI swaps, fixings, Reuters consensus). Its report
+holds codes and dates only. A block goes into `dfm.use_blocks` only if it
+lowers backtest RMSE. Cached DFM parameters are re-estimated automatically
+when a series switches source (e.g. FRED spot to LSEG futures).
+
 ## Model
 
 Default is a **mixed-frequency dynamic factor model** estimated by EM with a

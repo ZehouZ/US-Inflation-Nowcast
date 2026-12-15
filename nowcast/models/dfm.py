@@ -114,9 +114,12 @@ class MixedFreqDFM:
                           for sp in self.specs]
         dc = self.cfg.get("dfm", {})
         blocks = set(dc.get("use_blocks") or [])
+        self.ind_src = {}
         for name, ic in (dc.get("indicators") or {}).items():
-            if ic.get("block") in blocks and name in store and len(store[name].dropna()) > 24:
+            src = ic.get("series", name)
+            if ic.get("block") in blocks and src in store and len(store[src].dropna()) > 24:
                 self.specs.append(SeriesSpec(name, "M", list(ic["loads"]), indicator=True))
+                self.ind_src[name] = src
         need = {"rbob", "retail_gas", "cpi_gas_sa", "cpi_core", "pce_core"}
         missing = need - {s.name for s in self.specs}
         if missing:
@@ -154,7 +157,10 @@ class MixedFreqDFM:
         pos = pd.Series(np.arange(T), index=self.days)
         self.published = {}
         for j, sp in enumerate(self.specs):
-            s = store[sp.name].dropna()
+            if sp.indicator:
+                s = store[self.ind_src[sp.name]]
+            else:
+                s = store[sp.name].dropna()
             if sp.kind in ("D", "W"):
                 x = 100 * np.log(s[(s.index >= self.days[0]) & (s.index <= self.days[-1])])
                 # weekend-dated prints go to the next business day
@@ -163,7 +169,7 @@ class MixedFreqDFM:
                 Y[ix[ok].astype(int).to_numpy(), j] = x.to_numpy()[ok]
             elif sp.indicator:
                 from ..engine import indicator_series
-                x = indicator_series(store[sp.name], sp.name, self.cfg)
+                x = indicator_series(s, sp.name, self.cfg)
                 x = x[(x.index >= self.days[0]) & (x.index <= self.final_month)]
                 ok = ~x.index.to_series().apply(lambda m: any(
                     pd.Timestamp(a) <= m <= pd.Timestamp(b) for a, b in exclude)).to_numpy()

@@ -45,8 +45,9 @@ def indicator_series(s: pd.Series, name: str, cfg: dict) -> pd.Series:
     """Monthly indicator in model units (see dfm.indicators in the config):
     daily series become complete-month averages; then logdiff (100 x log m/m),
     level or diff; NSA series lose their month-of-year means."""
-    spec = cfg["series"].get(name, {})
     ic = (cfg.get("dfm", {}).get("indicators") or {}).get(name, {})
+    src = ic.get("series", name)  # several indicators can share a series (e.g. lags)
+    spec = cfg["series"].get(src, {})
     tr = ic.get("transform", "logdiff")
     s = s.dropna()
     if spec.get("freq") in ("D", "W"):
@@ -55,16 +56,20 @@ def indicator_series(s: pd.Series, name: str, cfg: dict) -> pd.Series:
         s.index = s.index.to_timestamp()
         if len(s) and last < s.index[-1] + pd.offsets.MonthEnd(0) - pd.Timedelta(days=3):
             s = s.iloc[:-1]  # month not complete yet
-    if tr == "logdiff":
-        x = 100 * monthly_log_change(s, name, cfg)
+    if tr in ("logdiff", "logdiff_ma3"):
+        x = 100 * monthly_log_change(s, src, cfg)
+        if tr == "logdiff_ma3":  # smoother for noisy series such as rents
+            x = x.reindex(pd.date_range(x.index.min(), x.index.max(), freq="MS")).rolling(3).mean().dropna()
     else:
         full = s.reindex(pd.date_range(s.index.min(), s.index.max(), freq="MS"))
         x = (full.diff() if tr == "diff" else full)
-        bad = [m for m in break_months(cfg, name) if m in x.index]
+        bad = [m for m in break_months(cfg, src) if m in x.index]
         x[bad] = np.nan
         x = x.dropna()
     if spec.get("nsa") and len(x) > 36:
         x = x - x.groupby(x.index.month).transform("mean") + x.mean()
+    if ic.get("lag"):  # value for month m-lag is used as information about month m
+        x.index = x.index + pd.DateOffset(months=int(ic["lag"]))
     return x
 
 

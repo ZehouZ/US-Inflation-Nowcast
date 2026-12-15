@@ -67,3 +67,19 @@ def test_gas_band_narrows_through_month(cfg, fitted):
     early, _ = engine.run_dfm(make_store("2026-12-02"), cfg, "2026-12-02", params=params, em_iters=0)
     late, _ = engine.run_dfm(make_store("2026-12-30"), cfg, "2026-12-30", params=params, em_iters=0)
     assert late.draws["cpi_gas_sa"][DEC].std() < 0.6 * early.draws["cpi_gas_sa"][DEC].std()
+
+
+def test_lagged_indicator_from_shared_series(cfg):
+    """A monthly series used twice at different lags (as Manheim is) builds two
+    indicators, neither of which becomes a forecast target."""
+    from nowcast.models.dfm import MixedFreqDFM
+    store = make_store("2026-12-14")
+    core = store["cpi_core"]
+    store.series["manheim"] = core.shift(-1).dropna()  # leads core by a month
+    c = {**cfg, "dfm": {**cfg["dfm"], "use_blocks": ["lseg_used_cars"]}}
+    m = MixedFreqDFM(store, DEC, start="2015-01-01", cfg=c)
+    names = {sp.name for sp in m.specs if sp.indicator}
+    assert names == {"manheim_l1", "manheim_l2"}
+    # lag 1: Manheim for Nov is information about Dec
+    x = engine.indicator_series(store["manheim"], "manheim_l1", c)
+    assert x.index.max() == store["manheim"].index.max() + pd.DateOffset(months=1)

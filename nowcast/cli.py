@@ -34,11 +34,15 @@ def _nowcast(store, cfg, asof, args):
     params = None
     max_age = cfg.get("dfm", {}).get("params_max_age_days", 30) * 86400
     if cache.exists() and not args.reestimate and time.time() - cache.stat().st_mtime < max_age:
-        params = pd.read_pickle(cache)
+        saved = pd.read_pickle(cache)
+        # re-estimate if any series now comes from a different source (e.g. LSEG
+        # RBOB futures instead of FRED NY Harbor spot): loadings would not carry over
+        if isinstance(saved, dict) and saved.get("sources") == store.sources:
+            params = saved["params"]
     res, params = engine.run_dfm(store, cfg, asof, horizon=args.horizon, params=params)
     if not args.asof:  # only live runs refresh the cached parameters
         cache.parent.mkdir(exist_ok=True)
-        pd.to_pickle(params, cache)
+        pd.to_pickle({"params": params, "sources": dict(store.sources)}, cache)
     return res
 
 

@@ -83,6 +83,40 @@ series:
   breakeven_10y:        {freq: D, sources: [{fred: T10YIE}]}
   forward_5y5y:         {freq: D, sources: [{fred: T5YIFR}]}
 
+  # ---- LSEG only (runs on your machine; skipped where LSEG is absent) ----
+  # Futures continuations and FX use standard RIC conventions. Series with
+  # sources: [] have no verified code yet: scripts/check_lseg.py searches for
+  # them with `lseg_search` and prints candidates to fill in.
+  rbob_2nd:             {freq: D, sources: [{lseg: RBc2}]}
+  corn:                 {freq: D, sources: [{lseg: Cc1}]}
+  wheat:                {freq: D, sources: [{lseg: Wc1}]}
+  soybeans:             {freq: D, sources: [{lseg: Sc1}]}
+  live_cattle:          {freq: D, sources: [{lseg: LCc1}]}
+  lean_hogs:            {freq: D, sources: [{lseg: LHc1}]}
+  coffee:               {freq: D, sources: [{lseg: KCc1}]}
+  sugar:                {freq: D, sources: [{lseg: SBc1}]}
+  copper:               {freq: D, sources: [{lseg: HGc1}]}
+  steel_hrc:            {freq: D, sources: [{lseg: HRCc1}], lseg_search: "CME US midwest hot rolled coil steel futures"}
+  lumber:               {freq: D, sources: [{lseg: LBRc1}], lseg_search: "CME lumber futures"}
+  baltic_dry:           {freq: D, sources: [{lseg: .BADI}]}
+  usdcny:               {freq: D, sources: [{lseg: CNY=}]}
+  usdmxn:               {freq: D, sources: [{lseg: MXN=}]}
+  manheim:              {freq: M, sources: [], lseg_search: "Manheim used vehicle value index"}
+  ism_mfg_prices:       {freq: M, sources: [], lseg_search: "ISM manufacturing prices paid index"}
+  ism_services_prices:  {freq: M, sources: [], lseg_search: "ISM services prices index"}
+  nfib_price_plans:     {freq: M, sources: [], lseg_search: "NFIB small business price plans"}
+  zillow_rent:          {freq: M, sources: [], lseg_search: "Zillow observed rent index US"}
+
+# Not model inputs: market prices for the comparison layer (model vs market).
+# check_lseg.py looks these up so the codes can be pinned down.
+market_layer:
+  cpi_swap_1y:      {lseg_search: "USD CPI zero coupon inflation swap 1 year"}
+  cpi_swap_2y:      {lseg_search: "USD CPI zero coupon inflation swap 2 year"}
+  cpi_fixing_swaps: {lseg_search: "US CPI fixing swap"}
+  cpi_consensus:    {lseg_search: "US CPI MoM Reuters poll"}
+  core_cpi_consensus: {lseg_search: "US core CPI MoM Reuters poll"}
+  core_pce_consensus: {lseg_search: "US core PCE price index MoM Reuters poll"}
+
 # Months whose published one-month change is not a clean observation. They
 # are dropped from estimation and from the filter (the level stays, so y/y
 # and later months are unaffected).
@@ -137,6 +171,11 @@ release_lag_days:
   philly_prices_paid: -12    # third Thursday of the reference month
   philly_prices_recv: -12
   ny_prices_paid: -15        # Empire survey, mid reference month
+  manheim: 5                 # full-month index ~5th of next month (mid-month flash earlier)
+  ism_mfg_prices: 1
+  ism_services_prices: 3
+  nfib_price_plans: 10
+  zillow_rent: 15
 
 dfm:
   start: "2006-01-01"          # start of the business-day grid
@@ -194,6 +233,32 @@ dfm:
     breakeven_5y:         {block: markets, loads: [f, f1, dG], transform: diff}
     breakeven_10y:        {block: markets, loads: [f, f1], transform: diff}
     forward_5y5y:         {block: markets, loads: [f, f1], transform: diff}
+    # LSEG blocks. Leading series enter with a lag: `lag: k` uses month m-k's
+    # value as information about month m.
+    corn:                 {block: lseg_food, loads: [f, f1, food]}
+    wheat:                {block: lseg_food, loads: [f, f1, food]}
+    soybeans:             {block: lseg_food, loads: [f, f1, food]}
+    live_cattle:          {block: lseg_food, loads: [f, f1, food]}
+    lean_hogs:            {block: lseg_food, loads: [f, f1, food]}
+    coffee:               {block: lseg_food, loads: [f, f1, food]}
+    sugar:                {block: lseg_food, loads: [f, f1, food]}
+    corn_l3:              {block: lseg_food, series: corn, lag: 3, loads: [f, f1, food]}
+    cattle_l2:            {block: lseg_food, series: live_cattle, lag: 2, loads: [f, f1, food]}
+    copper:               {block: lseg_goods, loads: [f, f1, core]}
+    steel_hrc:            {block: lseg_goods, loads: [f, f1, core]}
+    lumber:               {block: lseg_goods, loads: [f, f1]}
+    baltic_dry:           {block: lseg_goods, loads: [f, f1, core]}
+    usdcny_l3:            {block: lseg_goods, series: usdcny, lag: 3, loads: [f, f1, core]}
+    usdmxn_l3:            {block: lseg_goods, series: usdmxn, lag: 3, loads: [f, f1, core]}
+    manheim_l1:           {block: lseg_used_cars, series: manheim, lag: 1, loads: [f, f1, core]}
+    manheim_l2:           {block: lseg_used_cars, series: manheim, lag: 2, loads: [f, f1, core]}
+    ism_mfg_prices:       {block: lseg_surveys, loads: [f, f1, core], transform: level}
+    ism_services_prices:  {block: lseg_surveys, loads: [f, f1, core], transform: level}
+    nfib_price_plans:     {block: lseg_surveys, loads: [f, f1, core], transform: level}
+    zillow_rent_l9:       {block: lseg_shelter, series: zillow_rent, lag: 9, loads: [f, f1, shelter],
+                           transform: logdiff_ma3}
+    zillow_rent_l12:      {block: lseg_shelter, series: zillow_rent, lag: 12, loads: [f, f1, shelter],
+                           transform: logdiff_ma3}
 
 models:
   gasoline:

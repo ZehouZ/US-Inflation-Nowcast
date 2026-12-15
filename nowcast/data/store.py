@@ -58,10 +58,10 @@ def _to_month_start(s: pd.Series) -> pd.Series:
 
 
 def _fetch_one(spec: dict, start: str) -> tuple[pd.Series, str]:
-    for src in spec["sources"]:
+    for src in spec.get("sources") or []:
         name = next(k for k in src if k in FETCHERS)
         try:
-            kw = {"field": src["field"]} if name == "lseg" and "field" in src else {}
+            kw = {k: src[k] for k in ("field", "interval") if name == "lseg" and k in src}
             s = FETCHERS[name](src[name], start=start, **kw)
             if len(s):
                 return s, f"{name}:{src[name]}"
