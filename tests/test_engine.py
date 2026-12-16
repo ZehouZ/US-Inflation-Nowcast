@@ -152,3 +152,23 @@ def test_manheim_parse():
     df.to_excel(buf, sheet_name="DATA", index=False)
     s = manheim.parse(buf.getvalue())
     assert s.loc["2026-11-01"] == 207.0 and len(s) == 2
+
+
+def test_bridge_fits_first_release_target():
+    import numpy as np
+    import pandas as pd
+    from nowcast.models.bridge import Bridge
+    idx = pd.date_range("2010-01-01", periods=60, freq="MS")
+    rng = np.random.default_rng(0)
+    x = pd.Series(rng.standard_normal(60), index=idx)
+    hist = {"y": x * 0 + 1.0, "y__first": 2 * x.shift(1), "x": x}
+    b = Bridge("y", [("x", 1)]).fit(hist)
+    assert abs(b.beta[1] - 2) < 1e-6  # fit on the first-release target, not the latest
+
+
+def test_first_release_wanted():
+    from nowcast.data.store import first_release_wanted
+    cfg = {"fit_first_release": ["cpi", "core_rest"]}
+    assert first_release_wanted("cpi_core", cfg) and first_release_wanted("core_rest", cfg)
+    assert not first_release_wanted("pce_core", cfg)
+    assert not first_release_wanted("cpi", {"fit_first_release": False})

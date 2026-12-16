@@ -75,7 +75,8 @@ class Bridge:
         return pd.DataFrame(cols)
 
     def fit(self, hist: dict[str, pd.Series]) -> "Bridge":
-        y = hist[self.target].dropna()
+        # first-release target when the engine supplies one (fit_first_release)
+        y = hist.get(f"{self.target}__first", hist[self.target]).dropna()
         X = self._design(hist, y.index)
         df = pd.concat([y.rename("y"), X], axis=1).dropna()
         for a, b in self.exclude:

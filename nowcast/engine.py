@@ -324,6 +324,9 @@ class NowcastResult:
         return {f"{v:+.1f}": round(float(pi), 3) for v, pi in zip(vals, p) if pi >= min_p}
 
 
+FIRST = "__first"  # suffix of first-release history used as the fitting target
+
+
 def run(store: DataStore, cfg: dict, asof=None, horizon: int = 0) -> NowcastResult:
     asof = pd.Timestamp(asof or pd.Timestamp.today().normalize())
     sim = cfg.get("simulation", {})
@@ -362,6 +365,16 @@ def run(store: DataStore, cfg: dict, asof=None, horizon: int = 0) -> NowcastResu
         for k in ("ppi_airline", "ppi_physicians", "ppi_hospitals", "ppi_health_insurance"):
             if k in store:
                 hist[k] = indicator_series(store[k], k, cfg) / 100  # SA'd, log units
+    first = getattr(store, "first", None) if cfg.get("fit_first_release") else None
+    if first:  # equations fit on first prints; regressors stay as-of
+        from .data.store import first_release_wanted
+        for k in [k for k in hist if k in first and len(first[k]) and first_release_wanted(k, cfg)]:
+            h = hist[k]
+            f = first[k].reindex(h.index)
+            hist[f"{k}{FIRST}"] = f.where(h.notna()).fillna(h)
+        if core_bu is not None and f"cpi_core{FIRST}" in hist and first_release_wanted("core_rest", cfg):
+            alt = {**hist, **{k: hist.get(f"{k}{FIRST}", hist[k]) for k in ["cpi_core", *core_bu.weights]}}
+            hist[f"core_rest{FIRST}"] = core_bu.rest_history(alt, levels)
     have = set(hist)
 
     # ---- Fit ----

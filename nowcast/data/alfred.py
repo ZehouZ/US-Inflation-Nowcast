@@ -14,9 +14,12 @@ import requests
 URL = "https://api.stlouisfed.org/fred/series/observations"
 
 
-def fetch_vintages(series_id: str, start: str = "2000-01-01", cache_dir: str | Path = ".cache") -> pd.DataFrame:
+def fetch_vintages(series_id: str, start: str = "2000-01-01", cache_dir: str | Path = ".cache",
+                   max_age_hours: float | None = None) -> pd.DataFrame:
+    """max_age_hours=None: cache kept forever (backtests); live runs pass an age."""
+    import time
     p = Path(cache_dir) / f"alfred_{series_id}.pkl"
-    if p.exists():
+    if p.exists() and (max_age_hours is None or time.time() - p.stat().st_mtime < max_age_hours * 3600):
         return pd.read_pickle(p)
     key = os.environ.get("FRED_API_KEY")
     if not key:

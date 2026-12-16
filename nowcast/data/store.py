@@ -106,6 +106,42 @@ def postprocess(s: pd.Series, spec: dict) -> pd.Series:
     return s.astype(float)
 
 
+def first_release_wanted(name: str, cfg: dict) -> bool:
+    """fit_first_release: list of series-name prefixes (true = all)."""
+    f = cfg.get("fit_first_release")
+    if f is True:
+        return True
+    return bool(f) and any(name.startswith(p) for p in f)
+
+
+def attach_first_release(store: DataStore, cfg: dict, max_age_hours: float = 20) -> DataStore:
+    """Live runs: first prints from ALFRED for the series in fit_first_release
+    (re-downloaded when the cache is older than max_age_hours)."""
+    from . import alfred
+    if not cfg.get("fit_first_release"):
+        return store
+    first = {}
+    for name, src in store.sources.items():
+        spec = cfg["series"].get(name, {})
+        if spec.get("freq") != "M" or not str(src).startswith("fred:") or not first_release_wanted(name, cfg):
+            continue
+        try:
+            v = alfred.fetch_vintages(src.split(":", 1)[1], cfg.get("history_start", "2005-01-01"),
+                                      cfg.get("cache_dir", ".cache"), max_age_hours=max_age_hours)
+        except Exception as e:
+            log.warning("%s: no ALFRED vintages (%s); fitting on latest data", name, e)
+            continue
+        out = {}
+        for m, d in alfred.first_release_dates(v).items():
+            s = postprocess(alfred.as_of(v, d), spec)
+            prev = m - pd.DateOffset(months=1)
+            if m in s.index and prev in s.index and s[m] > 0 and s[prev] > 0:
+                out[m] = np.log(s[m] / s[prev])
+        first[name] = pd.Series(out, dtype=float).sort_index()
+    store.first = first
+    return store
+
+
 class Vintages:
     """Real-time view for backtests: monthly series that came from FRED are
     rebuilt from ALFRED as published on the nowcast date; everything else
@@ -114,7 +150,7 @@ class Vintages:
 
     def __init__(self, store: DataStore, cfg: dict):
         from . import alfred
-        self.cfg, self.v = cfg, {}
+        self.cfg, self.v, self._first = cfg, {}, {}
         for name, src in store.sources.items():
             spec = cfg["series"].get(name, {})
             if spec.get("freq") != "M" or not str(src).startswith("fred:"):
@@ -132,6 +168,10 @@ class Vintages:
             s = alfred.as_of(v, date)
             if len(s):
                 out.series[name] = postprocess(s, self.cfg["series"][name])
+        if self.cfg.get("fit_first_release"):
+            # first prints, for fitting equations on what the nowcast is scored
+            # against (engine masks them to months already published)
+            out.first = {k: self.first_release_mm(k) for k in self.v if first_release_wanted(k, self.cfg)}
         return out
 
     def release_date(self, name: str, month) -> pd.Timestamp | None:
@@ -147,6 +187,8 @@ class Vintages:
         """m/m log change of each month as first published (both months taken
         from the vintage in which month m first appeared)."""
         from . import alfred
+        if name in self._first:
+            return self._first[name]
         v = self.v.get(name)
         if v is None:
             return pd.Series(dtype=float)
@@ -154,6 +196,7 @@ class Vintages:
         for m, d in alfred.first_release_dates(v).items():
             s = postprocess(alfred.as_of(v, d), self.cfg["series"][name])
             prev = m - pd.DateOffset(months=1)
-            if m in s.index and prev in s.index:
+            if m in s.index and prev in s.index and s[m] > 0 and s[prev] > 0:
                 out[m] = np.log(s[m] / s[prev])
-        return pd.Series(out).sort_index()
+        self._first[name] = pd.Series(out, dtype=float).sort_index()
+        return self._first[name]

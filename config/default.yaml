@@ -108,7 +108,7 @@ series:
   usdmxn:               {freq: D, sources: [{lseg: MXN=}]}
   # Not found on this LSEG entitlement (2026-12-15 check): ISM services,
   # NFIB, Zillow. Kept so a code can be added later.
-  manheim:              {freq: M, sources: [{manheim: index}]}   # Cox's free xlsx (not reachable from the cloud)
+  manheim:              {freq: M, sources: []}   # off: real-time test 2010-26 core CPI 0.0734 vs 0.0737 (t -0.8). On: [{manheim: index}] (Cox xlsx, PC only)
   ism_mfg_prices:       {freq: M, sources: [{lseg: aUSNAPMP/A, interval: monthly}]}
   ism_services_prices:  {freq: M, sources: [], lseg_search: "ISM services prices index"}
   nfib_price_plans:     {freq: M, sources: [], lseg_search: "NFIB small business price plans"}
@@ -182,6 +182,7 @@ core_bottom_up: *core_bu   # on: beats the single core equation in the real-time
 # core PCE once they are published (the day before PCE); earlier, core PCE
 # comes from core CPI alone.
 pce_translation: false
+fit_first_release: [cpi, core_rest]  # CPI-side equations fit on first prints (real-time backtest: core CPI t -2.2 vs first print)
 
 # Approximate release lags, used only to mask data in pseudo-real-time backtests.
 # Live runs simply use whatever the sources have published.

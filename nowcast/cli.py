@@ -63,6 +63,9 @@ def cmd_run(args) -> None:
     asof = pd.Timestamp(args.asof or pd.Timestamp.today().normalize())
     if args.asof:  # replaying a past date: hide what was not yet published
         store = store.asof(asof, cfg.get("release_lag_days"))
+    if cfg.get("fit_first_release") and not args.demo and not args.asof:
+        from .data.store import attach_first_release
+        store = attach_first_release(store, cfg, max_age_hours=0 if args.refresh else 20)
     res = _nowcast(store, cfg, asof, args)
 
     pd.set_option("display.width", 160)
