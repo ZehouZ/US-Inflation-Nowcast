@@ -40,7 +40,7 @@ def lseg_snapshot(out_dir: Path) -> pd.DataFrame:
     from .data import lseg
     ld = lseg._ld()
     df = ld.get_data(universe=list(POLL_RICS.values()), fields=SNAP_FIELDS)
-    df.insert(0, "taken", pd.Timestamp.now().floor("s"))
+    df.insert(0, "taken_utc", pd.Timestamp.now(tz="UTC").floor("s").tz_localize(None))
     p = out_dir / "market_snapshots.csv"
     df.to_csv(p, mode="a", header=not p.exists(), index=False)
     return df

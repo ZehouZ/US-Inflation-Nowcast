@@ -217,7 +217,7 @@ class NowcastResult:
 
     def print_probs(self, var: str, month: pd.Timestamp, min_p: float = 0.01) -> dict[str, float]:
         """Distribution of the published m/m, rounded to 0.1pp as BLS/BEA print it."""
-        mm = np.round(100 * np.expm1(self.draws[var][month]), 1)
+        mm = np.round(100 * np.expm1(self.draws[var][month]), 1) + 0.0  # no "-0.0"
         vals, counts = np.unique(mm, return_counts=True)
         p = counts / counts.sum()
         return {f"{v:+.1f}": round(float(pi), 3) for v, pi in zip(vals, p) if pi >= min_p}
