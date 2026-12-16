@@ -77,6 +77,18 @@ poll RICs once `market_layer.poll_field` is set. Every LSEG poll snapshot is
 appended to `outputs/market_snapshots.csv`, which builds the poll history that
 LSEG does not provide, for a later model-vs-consensus backtest.
 
+## Which model runs
+
+`model: hybrid` (default) takes CPI and core CPI from the bridge model with a
+bottom-up core (used cars, airfares, shelter, new vehicles, apparel, medical
+services, rest of core) and PCE and core PCE from the DFM. That split is what
+the real-time backtest picked (ALFRED vintages, nowcast the day before each
+first release, scored on the first print, 2018 to Oct 2026 excluding 2020-22):
+the bridge wins CPI (RMSE 0.084 vs 0.096, DM t -3.2) and core CPI (0.079 vs
+0.086), the DFM wins PCE on the day before its release (core PCE 0.075 vs
+0.079). `python -m nowcast backtest --vintage` reruns that test; results are in
+`results/`. Changes are accepted only if they lower that real-time error.
+
 ## Model
 
 Default is a **mixed-frequency dynamic factor model** estimated by EM with a

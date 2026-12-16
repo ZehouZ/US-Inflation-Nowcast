@@ -30,6 +30,17 @@ def _nowcast(store, cfg, asof, args):
     model = args.model or cfg.get("model", "dfm")
     if model == "bridge":
         return engine.run(store, cfg, asof, horizon=args.horizon)
+    if model == "hybrid":
+        # each release from the model that wins it in the real-time backtest:
+        # CPI side from the bottom-up bridge, PCE side from the DFM
+        b = engine.run(store, cfg, asof, horizon=args.horizon)
+        d = _nowcast(store, cfg, asof, argparse.Namespace(**{**vars(args), "model": "dfm"}))
+        cpi_side = set(cfg.get("hybrid", {}).get("from_bridge", ["cpi", "cpi_core"]))
+        draws = {k: (b.draws if k in cpi_side else d.draws).get(k, {}) for k in set(b.draws) | set(d.draws)}
+        draws = {k: v for k, v in draws.items() if v}
+        return engine.NowcastResult(asof, draws, {**d.levels, **b.levels},
+                                    {"hybrid": {"from_bridge": sorted(cpi_side)}, "bridge": b.models,
+                                     "dfm": d.models}, {**d.sources, **b.sources})
     cache = _params_cache(cfg)
     params = None
     max_age = cfg.get("dfm", {}).get("params_max_age_days", 30) * 86400
@@ -169,7 +180,7 @@ def main(argv=None) -> None:
     p.add_argument("--demo", action="store_true", help="synthetic data, no keys needed")
     p.add_argument("--refresh", action="store_true", help="ignore the local cache")
     p.add_argument("-v", "--verbose", action="store_true")
-    p.add_argument("--model", choices=["dfm", "bridge"], default=None, help="override config")
+    p.add_argument("--model", choices=["hybrid", "dfm", "bridge"], default=None, help="override config")
     p.add_argument("--reestimate", action="store_true", help="DFM: full EM instead of warm start")
     sub = p.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run", help="today's nowcast")

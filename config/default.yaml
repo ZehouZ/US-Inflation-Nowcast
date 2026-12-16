@@ -7,7 +7,12 @@
 
 # dfm: mixed-frequency dynamic factor model with Kalman filter (default)
 # bridge: the simpler bridge-equation system, kept as a benchmark
-model: dfm
+# hybrid: each release from the model that wins it in the real-time backtest
+#   (2018 to Oct 2026, ALFRED vintages, scored on the first print):
+#   CPI and core CPI from the bottom-up bridge, PCE and core PCE from the DFM
+model: hybrid
+hybrid:
+  from_bridge: [cpi, cpi_core]
 
 history_start: "2005-01-01"
 cache_dir: ".cache"
