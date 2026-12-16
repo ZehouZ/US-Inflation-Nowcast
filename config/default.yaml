@@ -172,7 +172,11 @@ core_bottom_up_spec: &core_bu
     cpi_airfares: 0.85
     cpi_apparel: 2.5
     cpi_medical_services: 6.8
-core_bottom_up: null
+core_bottom_up: *core_bu   # on: beats the single core equation in the real-time backtest
+# Bridge model: translate CPI components and health-care/airline PPIs into
+# core PCE once they are published (the day before PCE); earlier, core PCE
+# comes from core CPI alone.
+pce_translation: false
 
 # Approximate release lags, used only to mask data in pseudo-real-time backtests.
 # Live runs simply use whatever the sources have published.

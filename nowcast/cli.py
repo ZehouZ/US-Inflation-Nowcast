@@ -134,6 +134,7 @@ def cmd_backtest(args) -> None:
             prev = 100 * np.expm1(d[pm])
             fr = first[var].get(m, np.nan) if vint else np.nan
             rows.append({"month": m, "asof": asof, "measure": var, "actual": actual, "nowcast": x.mean(),
+                         "sd": x.std(), "p05": np.quantile(x, .05), "p95": np.quantile(x, .95),
                          "actual_first": 100 * np.expm1(fr) if np.isfinite(fr) else np.nan,
                          "naive": prev, "pit": (x < actual).mean(),
                          "p_print": (np.round(x, 1) == round(actual, 1)).mean()})

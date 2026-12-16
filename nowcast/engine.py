@@ -19,7 +19,7 @@ import numpy as np
 import pandas as pd
 
 from .data.store import DataStore
-from .models.bridge import Bridge, Paths
+from .models.bridge import _is_month, Bridge, Paths
 from .models.gasoline import GasolineModel
 
 log = logging.getLogger(__name__)
@@ -223,13 +223,39 @@ class CoreBottomUp:
                 {k: round(v, 4) for k, v in self.shares(self.levels, last).items()}}
 
 
+class FallbackBridge:
+    """Use `primary` when all its same-month inputs are published (e.g. PCE
+    the day before its release, with CPI and PPI out), else `fallback`."""
+
+    def __init__(self, primary: Bridge, fallback: Bridge):
+        self.primary, self.fallback, self.target = primary, fallback, primary.target
+
+    def fit(self, hist):
+        self.primary.fit(hist)
+        self.fallback.fit(hist)
+        return self
+
+    def draw(self, paths: Paths, month: pd.Timestamp, rng, n: int) -> np.ndarray:
+        ok = all(paths.known(v, month - pd.DateOffset(months=lag))
+                 for v, lag in self.primary.features if v != "jan" and not v.startswith("cpi"))
+        return (self.primary if ok else self.fallback).draw(paths, month, rng, n)
+
+    def summary(self) -> dict:
+        return {"primary": self.primary.summary(), "fallback": self.fallback.summary()}
+
+
+PCE_TRANSLATION = [("cpi_core", 0), ("cpi_shelter", 0), ("cpi_medical_services", 0), ("cpi_airfares", 0),
+                   ("ppi_airline", 0), ("ppi_physicians", 0), ("ppi_hospitals", 0),
+                   ("ppi_health_insurance", 0), ("jan", 0)]
+
+
 def core_bottom_up_specs(cfg: dict, have: set[str]) -> list[Bridge]:
     """Component bridges for the bottom-up core CPI, in evaluation order."""
     c = cfg["models"].get("core_cpi", {})
     w, ex = c.get("window_months", 180), c.get("exclude", [])
 
     def B(target, feats):
-        return Bridge(target, [f for f in feats if f[0] in have or f[0] == "jan"], w, 0.5, ex)
+        return Bridge(target, [f for f in feats if f[0] in have or f[0] == "jan" or _is_month(f[0])], w, 0.5, ex)
     return [
         B("cpi_shelter", [("cpi_shelter", 1), ("cpi_shelter", 2), ("cpi_shelter", 3)]),
         B("cpi_used_cars", [("cpi_used_cars", 1), ("cpi_used_cars", 2), ("manheim", 1), ("manheim", 2)]),
@@ -237,7 +263,9 @@ def core_bottom_up_specs(cfg: dict, have: set[str]) -> list[Bridge]:
         B("cpi_airfares", [("cpi_airfares", 1), ("jet", 0), ("jet", 1)]),
         B("cpi_apparel", [("cpi_apparel", 1), ("cpi_apparel", 2), ("jan", 0)]),
         B("cpi_medical_services", [("cpi_medical_services", 1), ("cpi_medical_services", 2)]),
-        B("core_rest", [("core_rest", 1), ("core_rest", 2), ("core_rest", 3), ("jan", 0)]),
+        B("core_rest", [("core_rest", 1), ("core_rest", 2), ("core_rest", 3),
+                        *([(f"m{k:02d}", 0) for k in range(1, 12)] if cfg.get("core_month_effects")
+                          else [("jan", 0)])]),
     ]
 
 
@@ -324,6 +352,13 @@ def run(store: DataStore, cfg: dict, asof=None, horizon: int = 0) -> NowcastResu
             hist["manheim"] = monthly_log_change(store["manheim"], "manheim", cfg)
         core_bu = CoreBottomUp({k: bu["weights"][k] for k in comps}, bu["core_weight"], bu["base_month"])
         hist["core_rest"] = core_bu.rest_history(hist, levels)
+    if cfg.get("pce_translation"):
+        for k in ("cpi_medical_services", "cpi_airfares", "cpi_shelter"):
+            if k in store and k not in hist:
+                hist[k] = monthly_log_change(store[k], k, cfg)
+        for k in ("ppi_airline", "ppi_physicians", "ppi_hospitals", "ppi_health_insurance"):
+            if k in store:
+                hist[k] = indicator_series(store[k], k, cfg) / 100  # SA'd, log units
     have = set(hist)
 
     # ---- Fit ----
@@ -338,6 +373,11 @@ def run(store: DataStore, cfg: dict, asof=None, horizon: int = 0) -> NowcastResu
         specs = [b for b in specs if b.target not in ("cpi_core", "cpi_shelter")]
         i = next(i for i, b in enumerate(specs) if b.target == "cpi_median")
         specs = specs[:i] + core_bottom_up_specs(cfg, have) + [core_bu] + specs[i:]
+    if cfg.get("pce_translation"):
+        c = cfg["models"].get("core_pce", {})
+        feats = [f for f in PCE_TRANSLATION if f[0] in have or f[0] == "jan"]
+        specs = [FallbackBridge(Bridge("pce_core", feats, c.get("window_months", 120), 0.5, c.get("exclude", [])), b)
+                 if b.target == "pce_core" else b for b in specs]
     bridges = [x.fit(hist, levels) if isinstance(x, CoreBottomUp)
                else idents[x.target].fit(hist, levels) if x.target in idents else x.fit(hist)
                for x in specs]

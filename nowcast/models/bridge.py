@@ -14,6 +14,11 @@ import pandas as pd
 Value = float | np.ndarray
 
 
+def _is_month(var: str) -> bool:
+    """Month-of-year dummy feature: 'm01' .. 'm12'."""
+    return len(var) == 3 and var[0] == "m" and var[1:].isdigit()
+
+
 class Paths:
     """Published history plus simulated draws for unpublished months."""
 
@@ -61,6 +66,8 @@ class Bridge:
         for var, lag in self.features:
             if var == "jan":
                 cols["jan"] = pd.Series((idx.month == 1).astype(float), index=idx)
+            elif _is_month(var):
+                cols[var] = pd.Series((idx.month == int(var[1:])).astype(float), index=idx)
             else:
                 s = hist[var].reindex(pd.date_range(idx.min() - pd.DateOffset(months=lag + 1),
                                                     idx.max(), freq="MS"))
@@ -81,7 +88,7 @@ class Bridge:
         pen = np.zeros(Xm.shape[1])
         if self.ridge:
             v = Xm.var(axis=0)
-            slope = np.array([c not in ("const", "jan") for c in df.columns[1:]])
+            slope = np.array([c not in ("const", "jan") and not _is_month(c) for c in df.columns[1:]])
             pen[slope] = self.ridge * n * v[slope] / 10  # mild: λ=1 ≈ shrink ~10%
         self.beta = np.linalg.solve(Xm.T @ Xm + np.diag(pen), Xm.T @ yv)
         self.resid = yv - Xm @ self.beta
@@ -98,6 +105,8 @@ class Bridge:
         for b, (var, lag) in zip(self.beta[1:], self.features):
             if var == "jan":
                 m = m + b * float(month.month == 1)
+            elif _is_month(var):
+                m = m + b * float(month.month == int(var[1:]))
             else:
                 m = m + b * paths.get(var, month - pd.DateOffset(months=lag))
         return m
