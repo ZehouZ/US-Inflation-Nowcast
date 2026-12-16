@@ -92,9 +92,38 @@ def compare(res, cons: dict[tuple[str, pd.Timestamp], float]) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def cleveland_compare(res, cle: pd.DataFrame) -> pd.DataFrame:
+    """Model vs the Cleveland Fed's latest nowcast for every nowcast month."""
+    rows = []
+    for var, months in res.draws.items():
+        for m, d in months.items():
+            if (m, var) in cle.index:
+                x = 100 * np.expm1(d)
+                c = float(cle.loc[(m, var), "value"])
+                rows.append({"measure": var, "month": f"{m:%Y-%m}", "cleveland": c,
+                             "cleveland_date": f"{cle.loc[(m, var), 'date']:%Y-%m-%d}",
+                             "model_mean": float(x.mean()), "gap": float(x.mean() - c),
+                             "p_print_above_cleveland_rounded": float((np.round(x, 1) > round(c, 1) + 1e-9).mean())})
+    return pd.DataFrame(rows)
+
+
 def report(res, cfg: dict, out_dir: Path, use_lseg: bool = True) -> dict:
     """Print the market layer; returns it for the JSON output."""
     snap = swaps = None
+    cle = None
+    try:
+        from .data import clevelandfed
+        cle = cleveland_compare(res, clevelandfed.asof(
+            clevelandfed.load(cfg.get("cache_dir", ".cache")), pd.Timestamp.today()))
+    except Exception as e:
+        log.info("no Cleveland Fed nowcast: %s", e)
+    if cle is not None and len(cle):
+        from .engine import HEADLINE
+        print("\nModel vs Cleveland Fed nowcast (m/m %)")
+        for r in cle.itertuples():
+            if r.measure in HEADLINE:
+                print(f"  {HEADLINE[r.measure]:9s} {r.month}  Cleveland {r.cleveland:+.2f} ({r.cleveland_date})  "
+                      f"model {r.model_mean:+.2f}  gap {r.gap * 100:+.0f}bp")
     if use_lseg:
         try:
             snap = lseg_snapshot(out_dir)
@@ -118,4 +147,5 @@ def report(res, cfg: dict, out_dir: Path, use_lseg: bool = True) -> dict:
         print("\nCPI zero-coupon swaps (mid, %): " + "  ".join(
             f"{k} {last[k]:.2f} ({(last[k] - first[k]) * 100:+.0f}bp over {len(swaps)}d)" for k in swaps.columns))
     return {"consensus_comparison": cmp.round(4).to_dict("records"),
+            "cleveland_fed": [] if cle is None else cle.round(4).to_dict("records"),
             "swaps": None if swaps is None else swaps.round(4).reset_index().astype(str).to_dict("records")}

@@ -124,3 +124,19 @@ def test_market_compare_print_probabilities():
     t = market.compare(res, cons)
     r = t.iloc[0]
     assert (r.p_below, r.p_equal, r.p_above) == (0.3, 0.5, 0.2)
+
+
+def test_clevelandfed_parse():
+    from nowcast.data import clevelandfed as cf
+    raw = [{"chart": {"subcaption": "2026-12"},
+            "categories": [{"category": [{"label": "12/30"}, {"label": "CPI Nov", "vline": "true"},
+                                         {"label": "01/02"}]}],
+            "dataset": [{"seriesname": "Core CPI Inflation", "data": [
+                {"value": "0.25", "tooltext": "Core CPI{br}12/30{br}0.25{br}"},
+                {"value": "0.27", "tooltext": "Core CPI{br}01/02{br}0.27{br}"}]},
+                {"seriesname": "Actual Core CPI Inflation", "data": [
+                    {"value": "", "tooltext": "Actual Core CPI Inflation{br}12/30{br}{br}"}]}]}]
+    df = cf.parse(raw)
+    assert list(df.date.dt.year) == [2026, 2027]  # window crosses year end
+    a = cf.asof(df, "2026-12-31")
+    assert a.loc[(pd.Timestamp("2026-12-01"), "cpi_core"), "value"] == 0.25
