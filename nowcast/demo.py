@@ -8,23 +8,32 @@ import pandas as pd
 from .data.store import DataStore
 
 
-def make_store(asof="2026-12-14", start="2008-01-01", seed=0) -> DataStore:
+END = "2027-06-30"  # paths are simulated to here, then cut at `asof`
+
+
+def make_store(asof="2026-12-14", start="2008-01-01", seed=0, truth: bool = False) -> DataStore:
+    """`truth=True` returns the full simulated monthly paths, for scoring."""
     rng = np.random.default_rng(seed)
     asof = pd.Timestamp(asof)
-    days = pd.bdate_range(start, asof)
-    months = pd.date_range(start, asof.to_period("M").to_timestamp(), freq="MS")
+    days = pd.bdate_range(start, END)
+    months = pd.date_range(start, END, freq="MS")
 
     def gbm(x0, vol, n):
         return x0 * np.exp(np.cumsum(vol * rng.standard_normal(n)))
 
-    rbob = pd.Series(gbm(2.0, 0.022, len(days)), index=days)
+    # wholesale gasoline: mean-reverting in logs around $2.2/gal, ~2.2% daily vol
+    lr = np.zeros(len(days))
+    for t in range(1, len(days)):
+        lr[t] = 0.997 * lr[t - 1] + 0.022 * rng.standard_normal()
+    rbob = pd.Series(2.2 * np.exp(lr), index=days)
     hh = pd.Series(gbm(3.0, 0.035, len(days)), index=days)
     spx = pd.Series(gbm(1300, 0.011, len(days)) * np.exp(0.0003 * np.arange(len(days))), index=days)
     wti = rbob * 35
 
     cal = rbob.resample("D").last().ffill()
-    pump_d = 1.0 + cal.ewm(halflife=7, adjust=False).mean()
-    mondays = pump_d.index[(pump_d.index.weekday == 0) & (pump_d.index <= asof - pd.Timedelta(days=1))]
+    margin = 1.0 + np.cumsum(0.004 * rng.standard_normal(len(cal)))  # slow-moving retail margin
+    pump_d = margin + cal.ewm(halflife=7, adjust=False).mean()
+    mondays = pump_d.index[pump_d.index.weekday == 0]
     retail = pump_d[mondays] + 0.01 * rng.standard_normal(len(mondays))
 
     pump_m = pump_d.groupby(pump_d.index.to_period("M")).mean()
@@ -53,6 +62,8 @@ def make_store(asof="2026-12-14", start="2008-01-01", seed=0) -> DataStore:
 
     def idx(x, lag_months):
         s = pd.Series(100 * np.exp(np.cumsum(x)), index=months)
+        if truth:
+            return s
         return s[s.index <= asof.to_period("M").to_timestamp() - pd.DateOffset(months=lag_months)]
 
     # As of mid-December: November CPI is out, October PCE is the latest.
@@ -61,5 +72,7 @@ def make_store(asof="2026-12-14", start="2008-01-01", seed=0) -> DataStore:
          "cpi_gas_nsa": idx(gas_nsa.to_numpy(), 1), "cpi_energy_services": idx(es, 1),
          "cpi_shelter": idx(shelter, 1), "cpi_median": idx(median, 1),
          "pce": idx(pce, 2), "pce_core": idx(pce_core, 2)}
-    series = {**m, "retail_gas": retail, "rbob": rbob, "henry_hub": hh, "spx": spx, "wti": wti}
+    cut = lambda x: x[x.index <= asof]  # noqa: E731
+    series = {**m, "retail_gas": cut(retail), "rbob": cut(rbob), "henry_hub": cut(hh),
+              "spx": cut(spx), "wti": cut(wti)}
     return DataStore(series, {k: "demo" for k in series})

@@ -20,7 +20,8 @@ def fetch(series_id: str, start: str = "2000-01-01", realtime: str | None = None
     if realtime:
         params.update(realtime_start=realtime, realtime_end=realtime)
     r = requests.get(URL, params=params, timeout=30)
-    r.raise_for_status()
+    if not r.ok:  # don't let the URL (with the key) reach logs
+        raise RuntimeError(f"FRED HTTP {r.status_code} for {series_id}")
     obs = r.json()["observations"]
     s = pd.Series({pd.Timestamp(o["date"]): o["value"] for o in obs}, name=series_id)
     return pd.to_numeric(s, errors="coerce").dropna().sort_index()

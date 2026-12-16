@@ -20,7 +20,8 @@ def fetch(series_id: str, start: str = "2000-01-01") -> pd.Series:
               "facets[series][]": series_id, "start": start,
               "sort[0][column]": "period", "sort[0][direction]": "asc", "length": 5000}
     r = requests.get(URL, params=params, timeout=30)
-    r.raise_for_status()
+    if not r.ok:  # keep the key out of logs
+        raise RuntimeError(f"EIA HTTP {r.status_code} for {series_id}")
     rows = r.json()["response"]["data"]
     s = pd.Series({pd.Timestamp(x["period"]): x["value"] for x in rows}, name=series_id)
     return pd.to_numeric(s, errors="coerce").dropna().sort_index()

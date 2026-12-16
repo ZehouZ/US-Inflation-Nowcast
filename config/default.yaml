@@ -5,6 +5,15 @@
 # open and FRED/EIA take over otherwise. Keep a series on one source across
 # history: the bridge equations are estimated on whatever source is used.
 
+# dfm: mixed-frequency dynamic factor model with Kalman filter (default)
+# bridge: the simpler bridge-equation system, kept as a benchmark
+# hybrid: each release from the model that wins it in the real-time backtest
+#   (2018 to Oct 2026, ALFRED vintages, scored on the first print):
+#   CPI and core CPI from the bottom-up bridge, PCE and core PCE from the DFM
+model: hybrid
+hybrid:
+  from_bridge: [cpi, cpi_core]
+
 history_start: "2005-01-01"
 cache_dir: ".cache"
 cache_max_age_hours: 6
@@ -35,12 +44,262 @@ series:
   wti:                  {freq: D, sources: [{lseg: CLc1, field: TRDPRC_1}, {fred: DCOILWTICO}]}
   spx:                  {freq: D, sources: [{lseg: .SPX, field: TRDPRC_1}, {fred: SP500}]}
 
+  # ---- Indicators: extra information for the DFM's common factor and its
+  # idiosyncratic states. Not forecast targets. Which ones the model uses is
+  # set under dfm.indicators / dfm.use_blocks below.
+  # CPI detail (out with CPI)
+  cpi_core_goods:       {freq: M, sources: [{fred: CUSR0000SACL1E}]}
+  cpi_core_services:    {freq: M, sources: [{fred: CUSR0000SASLE}]}
+  cpi_used_cars:        {freq: M, sources: [{fred: CUSR0000SETA02}]}
+  cpi_new_vehicles:     {freq: M, sources: [{fred: CUSR0000SETA01}]}
+  cpi_rent:             {freq: M, sources: [{fred: CUSR0000SEHA}]}
+  cpi_oer:              {freq: M, sources: [{fred: CUSR0000SEHC}]}
+  cpi_airfares:         {freq: M, sources: [{fred: CUSR0000SETG01}]}
+  cpi_medical_services: {freq: M, sources: [{fred: CUSR0000SAM2}]}
+  cpi_apparel:          {freq: M, sources: [{fred: CPIAPPSL}]}
+  # Tested 2026-12-16 as bottom-up components (weights 2.9 / 1.4 / 1.4), real time
+  # 2010-26 vs first print: core CPI 0.0717 vs 0.0724 (t -0.4), not adopted. To retry,
+  # uncomment and add them under core_bottom_up_spec weights.
+  # cpi_motor_insurance:  {freq: M, sources: [{bls: CUSR0000SETE}]}   # not on FRED; BLS API
+  # cpi_lodging:          {freq: M, sources: [{fred: CUSR0000SEHB}]}
+  # cpi_vehicle_repair:   {freq: M, sources: [{fred: CUSR0000SETD}]}
+  cpi_food_home:        {freq: M, sources: [{fred: CUSR0000SAF11}]}
+  cpi_food_away:        {freq: M, sources: [{fred: CUSR0000SEFV}]}
+  cpi_electricity:      {freq: M, sources: [{fred: CUSR0000SEHF01}]}
+  cpi_utility_gas:      {freq: M, sources: [{fred: CUSR0000SEHF02}]}
+  cpi_sticky:           {freq: M, units: annualized_pct, sources: [{fred: CORESTICKM159SFRBATL}]}
+  cpi_trimmed:          {freq: M, units: annualized_pct, sources: [{fred: TRMMEANCPIM158SFRBCLE}]}
+  # PPI and import prices (PPI is out before PCE: the CPI-to-PCE translation)
+  ppi_final_demand:     {freq: M, sources: [{fred: PPIFIS}]}
+  ppi_core_goods:       {freq: M, sources: [{fred: WPSFD4131}]}
+  ppi_airline:          {freq: M, nsa: true, sources: [{fred: PCU481111481111}]}
+  ppi_physicians:       {freq: M, nsa: true, sources: [{fred: PCU62116211}]}
+  ppi_hospitals:        {freq: M, nsa: true, sources: [{fred: PCU622622}]}
+  ppi_health_insurance: {freq: M, nsa: true, sources: [{fred: PCU524114524114}]}
+  import_prices:        {freq: M, nsa: true, sources: [{fred: IR}]}
+  # Surveys, expectations, wages (surveys are out during the reference month)
+  philly_prices_paid:   {freq: M, sources: [{fred: PPCDFSA066MSFRBPHI}]}
+  philly_prices_recv:   {freq: M, sources: [{fred: PRCDFSA066MSFRBPHI}]}
+  ny_prices_paid:       {freq: M, sources: [{fred: PPCDISA066MSFRBNY}]}
+  umich_1y:             {freq: M, sources: [{fred: MICH}]}
+  cleveland_1y:         {freq: M, sources: [{fred: EXPINF1YR}]}
+  avg_hourly_earnings:  {freq: M, sources: [{fred: CES0500000003}]}
+  atlanta_wage:         {freq: M, sources: [{fred: FRBATLWGT3MMAUMHWGO}]}
+  # More daily markets (enter the DFM as complete-month averages)
+  brent:                {freq: D, sources: [{lseg: LCOc1, field: TRDPRC_1}, {fred: DCOILBRENTEU}]}
+  diesel:               {freq: D, sources: [{lseg: HOc1, field: TRDPRC_1}, {fred: DDFUELNYH}]}
+  jet_fuel:             {freq: D, sources: [{fred: DJFUELUSGULF}]}
+  usd_broad:            {freq: D, sources: [{fred: DTWEXBGS}]}
+  breakeven_5y:         {freq: D, sources: [{fred: T5YIE}]}
+  breakeven_10y:        {freq: D, sources: [{fred: T10YIE}]}
+  forward_5y5y:         {freq: D, sources: [{fred: T5YIFR}]}
+
+  # ---- LSEG only (runs on your machine; skipped where LSEG is absent) ----
+  # Futures continuations and FX use standard RIC conventions. Series with
+  # sources: [] have no verified code yet: scripts/check_lseg.py searches for
+  # them with `lseg_search` and prints candidates to fill in.
+  rbob_2nd:             {freq: D, sources: [{lseg: RBc2}]}
+  corn:                 {freq: D, sources: [{lseg: Cc1}]}
+  wheat:                {freq: D, sources: [{lseg: Wc1}]}
+  soybeans:             {freq: D, sources: [{lseg: Sc1}]}
+  live_cattle:          {freq: D, sources: [{lseg: LCc1}]}
+  lean_hogs:            {freq: D, sources: [{lseg: LHc1}]}
+  coffee:               {freq: D, sources: [{lseg: KCc1}]}
+  sugar:                {freq: D, sources: [{lseg: SBc1}]}
+  copper:               {freq: D, sources: [{lseg: HGc1}]}
+  steel_hrc:            {freq: D, sources: [{lseg: HRCc1}]}
+  lumber:               {freq: D, sources: [{lseg: LXRc1}]}   # history only from 2022-08
+  baltic_dry:           {freq: D, sources: [{lseg: .BADI}]}
+  usdcny:               {freq: D, sources: [{lseg: CNY=}]}
+  usdmxn:               {freq: D, sources: [{lseg: MXN=}]}
+  # Not found on this LSEG entitlement (2026-12-15 check): ISM services,
+  # NFIB, Zillow. Kept so a code can be added later.
+  manheim:              {freq: M, sources: []}   # off: real-time test 2010-26 core CPI 0.0734 vs 0.0737 (t -0.8). On: [{manheim: index}] (Cox xlsx, PC only)
+  ism_mfg_prices:       {freq: M, sources: [{lseg: aUSNAPMP/A, interval: monthly}]}
+  ism_services_prices:  {freq: M, sources: [], lseg_search: "ISM services prices index"}
+  nfib_price_plans:     {freq: M, sources: [], lseg_search: "NFIB small business price plans"}
+  zillow_rent:          {freq: M, sources: [], lseg_search: "Zillow observed rent index US"}
+
+# Not model inputs: market prices for the comparison layer (model vs market).
+# check_lseg.py looks these up so the codes can be pinned down.
+# Codes found by scripts/check_lseg.py on 2026-12-15 (contributor variants of
+# the swaps: =ICAP, =TWEB, =TRNY, =TTKL, =CALP).
+market_layer:
+  # Snapshot field that holds the Reuters poll median before a release; set it
+  # once a pre-release snapshot in outputs/market_snapshots.csv shows which one.
+  poll_field: null
+  cpi_swap_1y:      {lseg: "USCPIZ1Y="}
+  cpi_swap_2y:      {lseg: "USCPIZ2Y="}
+  # CPI fixing swaps: the codes search found (USCPIF16=ICAP etc.) are expired;
+  # no live fixing code found on this entitlement yet.
+  cpi_consensus:    {lseg: "USCPI=ECI"}     # Reuters poll, CPI m/m (actual: aUSCPIAR)
+  core_cpi_consensus: {lseg: "USCPF=ECI"}   # Reuters poll, core CPI m/m (actual: aUSCPFAR)
+  median_cpi_consensus: {lseg: "USCCPI=ECI"}
+  core_pce_consensus: {lseg_search: "US core PCE price index MoM Reuters poll"}  # only actual aUSPCEMAR found
+
+# Months whose published one-month change is not a clean observation. They
+# are dropped from estimation and from the filter (the level stays, so y/y
+# and later months are unaffected).
+#  - 2025-10: no CPI was collected (federal shutdown); Nov 2025 is in effect a
+#    two-month change, BEA interpolated October PCE, and the Cleveland median
+#    split the two-month change evenly.
+#  - 2026-04: shelter used the sixth root of the 12-month change to catch up
+#    the October 2025 carry-forward (BLS called it atypical); this spills into
+#    core, median and headline.
+data_breaks:
+  - {months: ["2025-10-01", "2025-11-01"],
+     series: [cpi, cpi_core, cpi_food, cpi_energy, cpi_energy_services, cpi_shelter,
+              cpi_median, pce, pce_core, cpi_sticky, cpi_trimmed]}
+  - {months: ["2026-04-01"], series: [cpi_shelter, cpi_core, cpi_median, cpi, cpi_rent, cpi_oer,
+                                      cpi_core_services, cpi_sticky, cpi_trimmed]}
+
+# BEA's September 2026 annual update stopped deflating portfolio management
+# with the PPI, so the S&P 500 no longer drives that line of core PCE.
+# Keep this off unless post-update data show the link survives.
+spx_in_core_pce: false
+
+# CPI-U relative importance, December 2025 (BLS), used to aggregate headline
+# and energy CPI as identities. Update each February when BLS publishes new
+# weights. Other energy (fuel oil etc.) moves with gasoline.
+relative_importance:
+  base_month: "2025-12-01"
+  cpi_core: 79.919
+  cpi_food: 13.698
+  cpi_energy: 6.383
+  cpi_gas: 2.895
+  cpi_energy_services: 3.262
+
+# Bottom-up core CPI for the bridge model (--model bridge): set
+# core_bottom_up to this block to switch it on. Weights are approximate CPI-U
+# relative importances (Dec 2025, % of all items); errors in them only change
+# what the "rest of core" series means, not the accounting.
+core_bottom_up_spec: &core_bu
+  base_month: "2025-12-01"
+  core_weight: 79.919
+  weights:
+    cpi_shelter: 35.5
+    cpi_used_cars: 1.9
+    cpi_new_vehicles: 4.3
+    cpi_airfares: 0.85
+    cpi_apparel: 2.5
+    cpi_medical_services: 6.8
+core_bottom_up: *core_bu   # on: beats the single core equation in the real-time backtest
+# Bridge model: translate CPI components and health-care/airline PPIs into
+# core PCE once they are published (the day before PCE); earlier, core PCE
+# comes from core CPI alone.
+pce_translation: false
+fit_first_release: [cpi, core_rest]  # CPI-side equations fit on first prints (real-time backtest: core CPI t -2.2 vs first print)
+
 # Approximate release lags, used only to mask data in pseudo-real-time backtests.
 # Live runs simply use whatever the sources have published.
 release_lag_days:
   cpi: 12        # CPI for month m is out ~12 days after month end
   pce: 28        # PCE for month m is out ~4 weeks after month end
   cpi_median: 13
+  cpi_sticky: 13
+  cpi_trimmed: 13
+  ppi_final_demand: 14
+  ppi_core_goods: 14
+  ppi_airline: 14
+  ppi_physicians: 14
+  ppi_hospitals: 14
+  ppi_health_insurance: 14
+  import_prices: 16
+  avg_hourly_earnings: 5     # jobs report, first Friday
+  atlanta_wage: 14
+  umich_1y: 0                # final reading, last Friday of the month
+  cleveland_1y: -15          # mid reference month
+  philly_prices_paid: -12    # third Thursday of the reference month
+  philly_prices_recv: -12
+  ny_prices_paid: -15        # Empire survey, mid reference month
+  manheim: 5                 # full-month index ~5th of next month (mid-month flash earlier)
+  ism_mfg_prices: 1
+  ism_services_prices: 3
+  nfib_price_plans: 10
+  zillow_rent: 15
+
+dfm:
+  start: "2006-01-01"          # start of the business-day grid
+  pump_halflife_bdays: 5       # lag of pump prices behind RBOB
+  exclude: [["2020-03-01", "2021-12-01"]]   # monthly obs dropped from the likelihood
+  em_iters: 100                # cold start
+  em_iters_warm: 5             # daily runs warm-start from the cached parameters
+  em_tol: 1.0e-6
+  params_max_age_days: 30      # full re-estimation after this
+  # Indicators load on the listed states (f, f1 = common factor; core, shelter,
+  # food, es, pce = idiosyncratic parts of the targets) with free loadings and
+  # their own measurement noise; they are standardized first. transform:
+  # logdiff (100 x log m/m), level, or diff. Daily series enter as averages of
+  # complete months. A block is used only if it is in use_blocks.
+  # Real-data backtest 2018 to Oct 2026, ex 2020-22 (RMSE, pp of m/m):
+  #   ppi lowers core PCE error on the day before PCE from 0.065 to 0.057
+  #   (Diebold-Mariano t = -3.4); ppi + markets is the best DFM on CPI day
+  #   too. cpi_detail and surveys made core CPI worse (cpi_detail DM t = +2.4),
+  #   so they are off; switch them on to experiment.
+  use_blocks: [ppi, markets]
+  indicators:
+    cpi_core_goods:       {block: cpi_detail, loads: [f, f1, core]}
+    cpi_core_services:    {block: cpi_detail, loads: [f, f1, core, shelter]}
+    cpi_used_cars:        {block: cpi_detail, loads: [f, f1, core]}
+    cpi_new_vehicles:     {block: cpi_detail, loads: [f, f1, core]}
+    cpi_rent:             {block: cpi_detail, loads: [f, f1, shelter]}
+    cpi_oer:              {block: cpi_detail, loads: [f, f1, shelter]}
+    cpi_airfares:         {block: cpi_detail, loads: [f, f1, core, pce]}
+    cpi_medical_services: {block: cpi_detail, loads: [f, f1, core, pce]}
+    cpi_apparel:          {block: cpi_detail, loads: [f, f1, core]}
+    cpi_food_home:        {block: cpi_detail, loads: [f, f1, food]}
+    cpi_food_away:        {block: cpi_detail, loads: [f, f1, food]}
+    cpi_electricity:      {block: cpi_detail, loads: [es]}
+    cpi_utility_gas:      {block: cpi_detail, loads: [dH1, es]}
+    cpi_sticky:           {block: cpi_detail, loads: [f, f1, core, shelter]}
+    cpi_trimmed:          {block: cpi_detail, loads: [f, f1, core, shelter]}
+    ppi_final_demand:     {block: ppi, loads: [f, f1, dG]}
+    ppi_core_goods:       {block: ppi, loads: [f, f1, core]}
+    ppi_airline:          {block: ppi, loads: [f, f1, pce]}
+    ppi_physicians:       {block: ppi, loads: [f, f1, pce]}
+    ppi_hospitals:        {block: ppi, loads: [f, f1, pce]}
+    ppi_health_insurance: {block: ppi, loads: [f, f1, pce]}
+    import_prices:        {block: ppi, loads: [f, f1, dG]}
+    philly_prices_paid:   {block: surveys, loads: [f, f1], transform: level}
+    philly_prices_recv:   {block: surveys, loads: [f, f1], transform: level}
+    ny_prices_paid:       {block: surveys, loads: [f, f1], transform: level}
+    umich_1y:             {block: surveys, loads: [f, f1], transform: diff}
+    cleveland_1y:         {block: surveys, loads: [f, f1], transform: diff}
+    avg_hourly_earnings:  {block: surveys, loads: [f, f1]}
+    atlanta_wage:         {block: surveys, loads: [f, f1], transform: level}
+    brent:                {block: markets, loads: [f, f1, dG]}
+    diesel:               {block: markets, loads: [f, f1, dG]}
+    jet_fuel:             {block: markets, loads: [f, f1, dG]}
+    usd_broad:            {block: markets, loads: [f, f1]}
+    breakeven_5y:         {block: markets, loads: [f, f1, dG], transform: diff}
+    breakeven_10y:        {block: markets, loads: [f, f1], transform: diff}
+    forward_5y5y:         {block: markets, loads: [f, f1], transform: diff}
+    # LSEG blocks. Leading series enter with a lag: `lag: k` uses month m-k's
+    # value as information about month m.
+    corn:                 {block: lseg_food, loads: [f, f1, food]}
+    wheat:                {block: lseg_food, loads: [f, f1, food]}
+    soybeans:             {block: lseg_food, loads: [f, f1, food]}
+    live_cattle:          {block: lseg_food, loads: [f, f1, food]}
+    lean_hogs:            {block: lseg_food, loads: [f, f1, food]}
+    coffee:               {block: lseg_food, loads: [f, f1, food]}
+    sugar:                {block: lseg_food, loads: [f, f1, food]}
+    corn_l3:              {block: lseg_food, series: corn, lag: 3, loads: [f, f1, food]}
+    cattle_l2:            {block: lseg_food, series: live_cattle, lag: 2, loads: [f, f1, food]}
+    copper:               {block: lseg_goods, loads: [f, f1, core]}
+    steel_hrc:            {block: lseg_goods, loads: [f, f1, core]}
+    lumber:               {block: lseg_goods, loads: [f, f1]}
+    baltic_dry:           {block: lseg_goods, loads: [f, f1, core]}
+    usdcny_l3:            {block: lseg_goods, series: usdcny, lag: 3, loads: [f, f1, core]}
+    usdmxn_l3:            {block: lseg_goods, series: usdmxn, lag: 3, loads: [f, f1, core]}
+    manheim_l1:           {block: lseg_used_cars, series: manheim, lag: 1, loads: [f, f1, core]}
+    manheim_l2:           {block: lseg_used_cars, series: manheim, lag: 2, loads: [f, f1, core]}
+    ism_mfg_prices:       {block: lseg_surveys, loads: [f, f1, core], transform: level}
+    ism_services_prices:  {block: lseg_surveys, loads: [f, f1, core], transform: level}
+    nfib_price_plans:     {block: lseg_surveys, loads: [f, f1, core], transform: level}
+    zillow_rent_l9:       {block: lseg_shelter, series: zillow_rent, lag: 9, loads: [f, f1, shelter],
+                           transform: logdiff_ma3}
+    zillow_rent_l12:      {block: lseg_shelter, series: zillow_rent, lag: 12, loads: [f, f1, shelter],
+                           transform: logdiff_ma3}
 
 models:
   gasoline:
@@ -69,3 +328,10 @@ simulation:
 # overrides:
 #   core_cpi: {"2026-12": {mean: 0.28, sd: 0.05}}
 overrides: {}
+
+# Street consensus typed in by hand (m/m %, SA), compared with the model's
+# print distribution after each run. Example:
+# consensus:
+#   core_cpi: {"2026-12": 0.3}
+#   cpi: {"2026-12": 0.1}
+consensus: {}
