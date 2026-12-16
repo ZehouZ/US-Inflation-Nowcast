@@ -263,6 +263,10 @@ def core_bottom_up_specs(cfg: dict, have: set[str]) -> list[Bridge]:
         B("cpi_airfares", [("cpi_airfares", 1), ("jet", 0), ("jet", 1)]),
         B("cpi_apparel", [("cpi_apparel", 1), ("cpi_apparel", 2), ("jan", 0)]),
         B("cpi_medical_services", [("cpi_medical_services", 1), ("cpi_medical_services", 2)]),
+        B("cpi_motor_insurance", [("cpi_motor_insurance", 1), ("cpi_motor_insurance", 2),
+                                  ("cpi_motor_insurance", 3)]),
+        B("cpi_vehicle_repair", [("cpi_vehicle_repair", 1), ("cpi_vehicle_repair", 2)]),
+        B("cpi_lodging", [("cpi_lodging", 1), ("jan", 0)]),
         B("core_rest", [("core_rest", 1), ("core_rest", 2), ("core_rest", 3),
                         *([(f"m{k:02d}", 0) for k in range(1, 12)] if cfg.get("core_month_effects")
                           else [("jan", 0)])]),

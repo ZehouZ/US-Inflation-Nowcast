@@ -57,6 +57,12 @@ series:
   cpi_airfares:         {freq: M, sources: [{fred: CUSR0000SETG01}]}
   cpi_medical_services: {freq: M, sources: [{fred: CUSR0000SAM2}]}
   cpi_apparel:          {freq: M, sources: [{fred: CPIAPPSL}]}
+  # Tested 2026-12-16 as bottom-up components (weights 2.9 / 1.4 / 1.4), real time
+  # 2010-26 vs first print: core CPI 0.0717 vs 0.0724 (t -0.4), not adopted. To retry,
+  # uncomment and add them under core_bottom_up_spec weights.
+  # cpi_motor_insurance:  {freq: M, sources: [{bls: CUSR0000SETE}]}   # not on FRED; BLS API
+  # cpi_lodging:          {freq: M, sources: [{fred: CUSR0000SEHB}]}
+  # cpi_vehicle_repair:   {freq: M, sources: [{fred: CUSR0000SETD}]}
   cpi_food_home:        {freq: M, sources: [{fred: CUSR0000SAF11}]}
   cpi_food_away:        {freq: M, sources: [{fred: CUSR0000SEFV}]}
   cpi_electricity:      {freq: M, sources: [{fred: CUSR0000SEHF01}]}

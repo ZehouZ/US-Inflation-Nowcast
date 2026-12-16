@@ -172,3 +172,14 @@ def test_first_release_wanted():
     assert first_release_wanted("cpi_core", cfg) and first_release_wanted("core_rest", cfg)
     assert not first_release_wanted("pce_core", cfg)
     assert not first_release_wanted("cpi", {"fit_first_release": False})
+
+
+def test_bls_parse():
+    from nowcast.data.bls import parse
+    p = {"status": "REQUEST_SUCCEEDED", "Results": {"series": [{"data": [
+        {"year": "2025", "period": "M11", "value": "10.5"},
+        {"year": "2025", "period": "M10", "value": "-"},
+        {"year": "2025", "period": "M13", "value": "9"},
+        {"year": "2025", "period": "M09", "value": "10.0"}]}]}}
+    s = parse(p)
+    assert list(s.index.month) == [9, 11] and s.iloc[-1] == 10.5
