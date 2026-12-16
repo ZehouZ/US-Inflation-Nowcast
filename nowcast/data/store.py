@@ -134,6 +134,15 @@ class Vintages:
                 out.series[name] = postprocess(s, self.cfg["series"][name])
         return out
 
+    def release_date(self, name: str, month) -> pd.Timestamp | None:
+        """Date month `month` of series `name` was first published."""
+        from . import alfred
+        v = self.v.get(name)
+        if v is None:
+            return None
+        d = alfred.first_release_dates(v)
+        return d.get(pd.Timestamp(month))
+
     def first_release_mm(self, name: str) -> pd.Series:
         """m/m log change of each month as first published (both months taken
         from the vintage in which month m first appeared)."""

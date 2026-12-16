@@ -107,11 +107,13 @@ def cleveland_compare(res, cle: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def report(res, cfg: dict, out_dir: Path, use_lseg: bool = True) -> dict:
+def report(res, cfg: dict, out_dir: Path, use_lseg: bool = True, use_web: bool = True) -> dict:
     """Print the market layer; returns it for the JSON output."""
     snap = swaps = None
     cle = None
     try:
+        if not use_web:
+            raise RuntimeError("demo or replay run")
         from .data import clevelandfed
         cle = cleveland_compare(res, clevelandfed.asof(
             clevelandfed.load(cfg.get("cache_dir", ".cache")), pd.Timestamp.today()))

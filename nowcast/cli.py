@@ -74,7 +74,7 @@ def cmd_run(args) -> None:
     out.mkdir(exist_ok=True)
     from . import market
     live_lseg = not args.asof and any(str(v).startswith("lseg") for v in store.sources.values())
-    mkt = market.report(res, cfg, out, use_lseg=live_lseg)
+    mkt = market.report(res, cfg, out, use_lseg=live_lseg, use_web=not (args.demo or args.asof))
     payload = {"asof": str(asof.date()), "nowcast": tbl.round(4).to_dict("records"),
                "components": res.table(engine.DIAGNOSTIC).round(4).to_dict("records"),
                "print_probabilities": probs, "market": mkt, "models": res.models, "sources": res.sources}
@@ -109,6 +109,11 @@ def cmd_backtest(args) -> None:
     for m in pd.date_range(args.start, args.end, freq="MS"):
         # the day before the CPI (or PCE) release for month m
         asof = m + pd.offsets.MonthEnd(0) + pd.Timedelta(days=lag[at] - 1)
+        if vint:  # real time: the day before the actual first release
+            rd = vint.release_date(at, m)
+            if rd is None or pd.isna(rd):
+                continue
+            asof = rd - pd.Timedelta(days=1)
         view = vint.asof(full, asof, lag) if vint else full.asof(asof, lag)
         try:
             if model == "bridge":
@@ -128,7 +133,7 @@ def cmd_backtest(args) -> None:
             actual = 100 * np.expm1(d[m])
             prev = 100 * np.expm1(d[pm])
             fr = first[var].get(m, np.nan) if vint else np.nan
-            rows.append({"month": m, "measure": var, "actual": actual, "nowcast": x.mean(),
+            rows.append({"month": m, "asof": asof, "measure": var, "actual": actual, "nowcast": x.mean(),
                          "actual_first": 100 * np.expm1(fr) if np.isfinite(fr) else np.nan,
                          "naive": prev, "pit": (x < actual).mean(),
                          "p_print": (np.round(x, 1) == round(actual, 1)).mean()})
