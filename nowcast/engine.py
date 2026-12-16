@@ -256,7 +256,7 @@ def core_bottom_up_specs(cfg: dict, have: set[str]) -> list[Bridge]:
 
     def B(target, feats):
         return Bridge(target, [f for f in feats if f[0] in have or f[0] == "jan" or _is_month(f[0])], w, 0.5, ex)
-    return [
+    return [b for b in [
         B("cpi_shelter", [("cpi_shelter", 1), ("cpi_shelter", 2), ("cpi_shelter", 3)]),
         B("cpi_used_cars", [("cpi_used_cars", 1), ("cpi_used_cars", 2), ("manheim", 1), ("manheim", 2)]),
         B("cpi_new_vehicles", [("cpi_new_vehicles", 1), ("cpi_new_vehicles", 2)]),
@@ -266,7 +266,7 @@ def core_bottom_up_specs(cfg: dict, have: set[str]) -> list[Bridge]:
         B("core_rest", [("core_rest", 1), ("core_rest", 2), ("core_rest", 3),
                         *([(f"m{k:02d}", 0) for k in range(1, 12)] if cfg.get("core_month_effects")
                           else [("jan", 0)])]),
-    ]
+    ] if b.target in have]
 
 
 def identity_aggregators(cfg: dict) -> dict[str, WeightedIdentity]:
@@ -343,6 +343,9 @@ def run(store: DataStore, cfg: dict, asof=None, horizon: int = 0) -> NowcastResu
     core_bu = None
     if bu:
         comps = [k for k in bu["weights"] if k in store]
+        if not comps:  # no component data (e.g. --demo): plain core equation
+            bu = None
+    if bu:
         for k in comps:
             hist[k] = monthly_log_change(store[k], k, cfg)
             levels[k] = store[k]
