@@ -114,9 +114,13 @@ series:
 # Codes found by scripts/check_lseg.py on 2026-12-15 (contributor variants of
 # the swaps: =ICAP, =TWEB, =TRNY, =TTKL, =CALP).
 market_layer:
+  # Snapshot field that holds the Reuters poll median before a release; set it
+  # once a pre-release snapshot in outputs/market_snapshots.csv shows which one.
+  poll_field: null
   cpi_swap_1y:      {lseg: "USCPIZ1Y="}
   cpi_swap_2y:      {lseg: "USCPIZ2Y="}
-  cpi_fixing_swaps: {lseg: ["USCPIF16=ICAP", "USCPIF15=GCMN", "USCPIZF16=ICAP", "USCPIZF15=GCMN"]}
+  # CPI fixing swaps: the codes search found (USCPIF16=ICAP etc.) are expired;
+  # no live fixing code found on this entitlement yet.
   cpi_consensus:    {lseg: "USCPI=ECI"}     # Reuters poll, CPI m/m (actual: aUSCPIAR)
   core_cpi_consensus: {lseg: "USCPF=ECI"}   # Reuters poll, core CPI m/m (actual: aUSCPFAR)
   median_cpi_consensus: {lseg: "USCCPI=ECI"}
@@ -292,3 +296,10 @@ simulation:
 # overrides:
 #   core_cpi: {"2026-12": {mean: 0.28, sd: 0.05}}
 overrides: {}
+
+# Street consensus typed in by hand (m/m %, SA), compared with the model's
+# print distribution after each run. Example:
+# consensus:
+#   core_cpi: {"2026-12": 0.3}
+#   cpi: {"2026-12": 0.1}
+consensus: {}

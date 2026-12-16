@@ -67,6 +67,16 @@ holds codes and dates only. A block goes into `dfm.use_blocks` only if it
 lowers backtest RMSE. Cached DFM parameters are re-estimated automatically
 when a series switches source (e.g. FRED spot to LSEG futures).
 
+## Market layer
+
+After the nowcast, `run` compares the model's print distribution with the
+street: P(rounded print above / at / below consensus) for each month that has
+a consensus, plus the latest 1y and 2y zero-coupon CPI swaps from LSEG.
+Consensus is typed under `consensus:` in the config, or read from the Reuters
+poll RICs once `market_layer.poll_field` is set. Every LSEG poll snapshot is
+appended to `outputs/market_snapshots.csv`, which builds the poll history that
+LSEG does not provide, for a later model-vs-consensus backtest.
+
 ## Model
 
 Default is a **mixed-frequency dynamic factor model** estimated by EM with a

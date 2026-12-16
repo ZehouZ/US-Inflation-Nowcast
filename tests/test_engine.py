@@ -110,3 +110,17 @@ def test_indicator_series_transforms():
     seas = pd.Series(np.where(idx.month == 7, 1.05, 1.0), index=idx).cumprod() * 100
     ns = indicator_series(seas, "ns", cfg)
     assert ns.std() < 1e-6
+
+
+def test_market_compare_print_probabilities():
+    import numpy as np
+    import pandas as pd
+    from types import SimpleNamespace
+    from nowcast import market
+    m = pd.Timestamp("2026-12-01")
+    x = np.array([0.2] * 30 + [0.3] * 50 + [0.4] * 20) / 100  # m/m in decimal
+    res = SimpleNamespace(draws={"cpi_core": {m: np.log1p(x)}})
+    cons = market.consensus({"consensus": {"core_cpi": {"2026-12": 0.3}}}, None)
+    t = market.compare(res, cons)
+    r = t.iloc[0]
+    assert (r.p_below, r.p_equal, r.p_above) == (0.3, 0.5, 0.2)

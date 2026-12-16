@@ -72,9 +72,12 @@ def cmd_run(args) -> None:
 
     out = Path(cfg.get("output_dir", "outputs"))
     out.mkdir(exist_ok=True)
+    from . import market
+    live_lseg = not args.asof and any(str(v).startswith("lseg") for v in store.sources.values())
+    mkt = market.report(res, cfg, out, use_lseg=live_lseg)
     payload = {"asof": str(asof.date()), "nowcast": tbl.round(4).to_dict("records"),
                "components": res.table(engine.DIAGNOSTIC).round(4).to_dict("records"),
-               "print_probabilities": probs, "models": res.models, "sources": res.sources}
+               "print_probabilities": probs, "market": mkt, "models": res.models, "sources": res.sources}
     (out / f"nowcast_{asof:%Y-%m-%d}.json").write_text(json.dumps(payload, indent=2, default=str))
     hist = out / "history.csv"
     tbl.insert(0, "asof", str(asof.date()))
