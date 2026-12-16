@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -85,7 +86,10 @@ def load_all(cfg: dict, use_cache: bool = True) -> DataStore:
             except RuntimeError as e:
                 log.warning("%s: %s", name, e)
                 continue
-            pd.to_pickle((s, src), p)
+            # atomic write: parallel runs (backtests) must never read a half-written file
+            tmp = p.with_suffix(f".{os.getpid()}.tmp")
+            pd.to_pickle((s, src), tmp)
+            os.replace(tmp, p)
         if spec["freq"] == "M":
             s = _to_month_start(s)
             if spec.get("units") == "annualized_pct":
