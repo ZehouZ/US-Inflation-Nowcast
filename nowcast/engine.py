@@ -168,6 +168,79 @@ class WeightedIdentity:
                 "resid_sd_bp": round(1e4 * float(self.resid.std()), 2), "nobs": len(self.resid)}
 
 
+class CoreBottomUp:
+    """Core CPI built from components: listed components get their own bridge
+    equations (with targeted predictors: Manheim for used cars, jet fuel for
+    airfares, own lags for shelter), and everything else in core is one
+    'rest' series defined by the same identity,
+        core_t = sum_i s_i,t c_i,t + s_rest,t rest_t,
+    with shares s_i,t = BLS relative importance rolled forward by relative
+    price levels to t-1. Because 'rest' is defined with the same shares used
+    to aggregate, approximate weights shift what 'rest' means but not the
+    accounting."""
+
+    target = "cpi_core"
+
+    def __init__(self, weights: dict[str, float], core_weight: float, base: str):
+        self.weights, self.core_weight, self.base = weights, core_weight, pd.Timestamp(base)
+
+    def shares(self, levels: dict[str, pd.Series], month: pd.Timestamp) -> dict[str, float]:
+        prev = month - pd.DateOffset(months=1)
+
+        def lvl(k, m):
+            x = levels[k].dropna()
+            return float(x[x.index <= m].iloc[-1])
+        rel_core = lvl("cpi_core", prev) / lvl("cpi_core", self.base)
+        return {k: w / self.core_weight * (lvl(k, prev) / lvl(k, self.base)) / rel_core
+                for k, w in self.weights.items()}
+
+    def rest_history(self, hist: dict[str, pd.Series], levels: dict[str, pd.Series]) -> pd.Series:
+        core = hist["cpi_core"].dropna()
+        out = {}
+        for m in core.index:
+            if levels["cpi_core"].dropna().index.min() >= m or not all(m in hist[k].index for k in self.weights):
+                continue
+            sh = self.shares(levels, m)
+            s_rest = 1 - sum(sh.values())
+            x = np.expm1(core[m]) - sum(sh[k] * np.expm1(hist[k][m]) for k in self.weights)
+            out[m] = np.log1p(x / s_rest)
+        return pd.Series(out).sort_index()
+
+    def fit(self, hist, levels):
+        self.levels = levels
+        return self
+
+    def draw(self, paths: Paths, month: pd.Timestamp, rng, n: int) -> np.ndarray:
+        sh = self.shares(self.levels, month)
+        s_rest = 1 - sum(sh.values())
+        x = sum(sh[k] * np.expm1(paths.get(k, month)) for k in self.weights)
+        x = x + s_rest * np.expm1(paths.get("core_rest", month))
+        return np.log1p(np.broadcast_to(x, (n,)).copy())
+
+    def summary(self) -> dict:
+        last = self.levels["cpi_core"].dropna().index.max() + pd.DateOffset(months=1)
+        return {"target": self.target, "bottom_up_shares_of_core":
+                {k: round(v, 4) for k, v in self.shares(self.levels, last).items()}}
+
+
+def core_bottom_up_specs(cfg: dict, have: set[str]) -> list[Bridge]:
+    """Component bridges for the bottom-up core CPI, in evaluation order."""
+    c = cfg["models"].get("core_cpi", {})
+    w, ex = c.get("window_months", 180), c.get("exclude", [])
+
+    def B(target, feats):
+        return Bridge(target, [f for f in feats if f[0] in have or f[0] == "jan"], w, 0.5, ex)
+    return [
+        B("cpi_shelter", [("cpi_shelter", 1), ("cpi_shelter", 2), ("cpi_shelter", 3)]),
+        B("cpi_used_cars", [("cpi_used_cars", 1), ("cpi_used_cars", 2), ("manheim", 1), ("manheim", 2)]),
+        B("cpi_new_vehicles", [("cpi_new_vehicles", 1), ("cpi_new_vehicles", 2)]),
+        B("cpi_airfares", [("cpi_airfares", 1), ("jet", 0), ("jet", 1)]),
+        B("cpi_apparel", [("cpi_apparel", 1), ("cpi_apparel", 2), ("jan", 0)]),
+        B("cpi_medical_services", [("cpi_medical_services", 1), ("cpi_medical_services", 2)]),
+        B("core_rest", [("core_rest", 1), ("core_rest", 2), ("core_rest", 3), ("jan", 0)]),
+    ]
+
+
 def identity_aggregators(cfg: dict) -> dict[str, WeightedIdentity]:
     ri = cfg.get("relative_importance")
     if not ri:
@@ -238,6 +311,19 @@ def run(store: DataStore, cfg: dict, asof=None, horizon: int = 0) -> NowcastResu
         if k in store:
             hist[name] = log_mm(monthly_avg_hold(store[k], final))
     levels = {k: store[k] for k in monthly}
+    bu = cfg.get("core_bottom_up")
+    core_bu = None
+    if bu:
+        comps = [k for k in bu["weights"] if k in store]
+        for k in comps:
+            hist[k] = monthly_log_change(store[k], k, cfg)
+            levels[k] = store[k]
+        if "jet_fuel" in store:
+            hist["jet"] = log_mm(monthly_avg_hold(store["jet_fuel"], final))
+        if "manheim" in store:
+            hist["manheim"] = monthly_log_change(store["manheim"], "manheim", cfg)
+        core_bu = CoreBottomUp({k: bu["weights"][k] for k in comps}, bu["core_weight"], bu["base_month"])
+        hist["core_rest"] = core_bu.rest_history(hist, levels)
     have = set(hist)
 
     # ---- Fit ----
@@ -247,8 +333,14 @@ def run(store: DataStore, cfg: dict, asof=None, horizon: int = 0) -> NowcastResu
     gas.fit(store["retail_gas"], store["rbob"] if "rbob" in store else None,
             hist["cpi_gas_nsa"], hist["cpi_gas_sa"])
     idents = identity_aggregators(cfg)
-    bridges = [idents[b.target].fit(hist, levels) if b.target in idents else b.fit(hist)
-               for b in block_specs(cfg, have)]
+    specs = block_specs(cfg, have)
+    if core_bu is not None:  # components first, then core as their identity
+        specs = [b for b in specs if b.target not in ("cpi_core", "cpi_shelter")]
+        i = next(i for i, b in enumerate(specs) if b.target == "cpi_median")
+        specs = specs[:i] + core_bottom_up_specs(cfg, have) + [core_bu] + specs[i:]
+    bridges = [x.fit(hist, levels) if isinstance(x, CoreBottomUp)
+               else idents[x.target].fit(hist, levels) if x.target in idents else x.fit(hist)
+               for x in specs]
     models = {"gasoline": gas.summary(), **{b.target: b.summary() for b in bridges}}
 
     # ---- Walk forward ----

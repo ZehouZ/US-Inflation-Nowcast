@@ -158,6 +158,22 @@ relative_importance:
   cpi_gas: 2.895
   cpi_energy_services: 3.262
 
+# Bottom-up core CPI for the bridge model (--model bridge): set
+# core_bottom_up to this block to switch it on. Weights are approximate CPI-U
+# relative importances (Dec 2025, % of all items); errors in them only change
+# what the "rest of core" series means, not the accounting.
+core_bottom_up_spec: &core_bu
+  base_month: "2025-12-01"
+  core_weight: 79.919
+  weights:
+    cpi_shelter: 35.5
+    cpi_used_cars: 1.9
+    cpi_new_vehicles: 4.3
+    cpi_airfares: 0.85
+    cpi_apparel: 2.5
+    cpi_medical_services: 6.8
+core_bottom_up: null
+
 # Approximate release lags, used only to mask data in pseudo-real-time backtests.
 # Live runs simply use whatever the sources have published.
 release_lag_days:
