@@ -90,13 +90,61 @@ def load_all(cfg: dict, use_cache: bool = True) -> DataStore:
             tmp = p.with_suffix(f".{os.getpid()}.tmp")
             pd.to_pickle((s, src), tmp)
             os.replace(tmp, p)
-        if spec["freq"] == "M":
-            s = _to_month_start(s)
-            if spec.get("units") == "annualized_pct":
-                # Cleveland Fed median CPI is an annualized m/m % change: turn
-                # it into an index so every monthly series is handled alike.
-                s = 100 * np.exp(np.log1p(s / 100).div(12).cumsum())
-        store.series[name] = s.astype(float)
+        store.series[name] = postprocess(s, spec)
         store.sources[name] = src
     lseg.close()
     return store
+
+
+def postprocess(s: pd.Series, spec: dict) -> pd.Series:
+    if spec["freq"] == "M":
+        s = _to_month_start(s)
+        if spec.get("units") == "annualized_pct":
+            # Cleveland Fed median CPI is an annualized m/m % change: turn
+            # it into an index so every monthly series is handled alike.
+            s = 100 * np.exp(np.log1p(s / 100).div(12).cumsum())
+    return s.astype(float)
+
+
+class Vintages:
+    """Real-time view for backtests: monthly series that came from FRED are
+    rebuilt from ALFRED as published on the nowcast date; everything else
+    (daily market prices, which are not revised; series without vintages) is
+    masked by release lags as before."""
+
+    def __init__(self, store: DataStore, cfg: dict):
+        from . import alfred
+        self.cfg, self.v = cfg, {}
+        for name, src in store.sources.items():
+            spec = cfg["series"].get(name, {})
+            if spec.get("freq") != "M" or not str(src).startswith("fred:"):
+                continue
+            try:
+                self.v[name] = alfred.fetch_vintages(src.split(":", 1)[1], cfg.get("history_start", "2005-01-01"),
+                                                     cfg.get("cache_dir", ".cache"))
+            except Exception as e:
+                log.warning("%s: no ALFRED vintages (%s); using latest data with release lags", name, e)
+
+    def asof(self, store: DataStore, date, lags: dict) -> DataStore:
+        from . import alfred
+        out = store.asof(date, lags)
+        for name, v in self.v.items():
+            s = alfred.as_of(v, date)
+            if len(s):
+                out.series[name] = postprocess(s, self.cfg["series"][name])
+        return out
+
+    def first_release_mm(self, name: str) -> pd.Series:
+        """m/m log change of each month as first published (both months taken
+        from the vintage in which month m first appeared)."""
+        from . import alfred
+        v = self.v.get(name)
+        if v is None:
+            return pd.Series(dtype=float)
+        out = {}
+        for m, d in alfred.first_release_dates(v).items():
+            s = postprocess(alfred.as_of(v, d), self.cfg["series"][name])
+            prev = m - pd.DateOffset(months=1)
+            if m in s.index and prev in s.index:
+                out[m] = np.log(s[m] / s[prev])
+        return pd.Series(out).sort_index()

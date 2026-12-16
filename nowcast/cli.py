@@ -99,16 +99,22 @@ def cmd_backtest(args) -> None:
     full = _store(args, cfg)
     lag = cfg["release_lag_days"]
     rows, params = [], None
+    vint = None
+    if getattr(args, "vintage", False):
+        from .data.store import Vintages
+        vint = Vintages(full, cfg)
+        first = {v: vint.first_release_mm(v) for v in engine.HEADLINE}
     at = getattr(args, "at", "cpi") or "cpi"
     measures = engine.HEADLINE if at == "cpi" else [v for v in engine.HEADLINE if v.startswith("pce")]
     for m in pd.date_range(args.start, args.end, freq="MS"):
         # the day before the CPI (or PCE) release for month m
         asof = m + pd.offsets.MonthEnd(0) + pd.Timedelta(days=lag[at] - 1)
+        view = vint.asof(full, asof, lag) if vint else full.asof(asof, lag)
         try:
             if model == "bridge":
-                res = engine.run(full.asof(asof, lag), cfg, asof, horizon=-1)
+                res = engine.run(view, cfg, asof, horizon=-1)
             else:  # warm-start EM month to month
-                res, params = engine.run_dfm(full.asof(asof, lag), cfg, asof, horizon=-1, params=params)
+                res, params = engine.run_dfm(view, cfg, asof, horizon=-1, params=params)
         except Exception as e:  # keep going; report the gap
             logging.warning("%s: %s", m.date(), e)
             continue
@@ -121,7 +127,9 @@ def cmd_backtest(args) -> None:
             x = 100 * np.expm1(res.draws[var][m])
             actual = 100 * np.expm1(d[m])
             prev = 100 * np.expm1(d[pm])
+            fr = first[var].get(m, np.nan) if vint else np.nan
             rows.append({"month": m, "measure": var, "actual": actual, "nowcast": x.mean(),
+                         "actual_first": 100 * np.expm1(fr) if np.isfinite(fr) else np.nan,
                          "naive": prev, "pit": (x < actual).mean(),
                          "p_print": (np.round(x, 1) == round(actual, 1)).mean()})
     df = pd.DataFrame(rows)
@@ -129,6 +137,9 @@ def cmd_backtest(args) -> None:
         print("no backtest rows")
         return
     df["err"], df["err_naive"] = df.nowcast - df.actual, df.naive - df.actual
+    if vint:
+        e1 = (df.nowcast - df.actual_first) ** 2
+        print("RMSE vs first release:", np.sqrt(e1.groupby(df.measure).mean()).round(3).to_dict())
     summ = df.groupby("measure").agg(
         n=("err", "size"),
         rmse=("err", lambda e: np.sqrt((e ** 2).mean())),
@@ -141,6 +152,7 @@ def cmd_backtest(args) -> None:
     out = Path(cfg.get("output_dir", "outputs"))
     out.mkdir(exist_ok=True)
     tag = f"_{args.tag}" if getattr(args, "tag", None) else ""
+    tag += "_vintage" if vint else ""
     df.to_csv(out / f"backtest_{model}_{at}{tag}.csv", index=False)
 
 
@@ -165,6 +177,9 @@ def main(argv=None) -> None:
     b.add_argument("--at", choices=["cpi", "pce"], default="cpi",
                    help="nowcast the day before the CPI release (all measures) or the PCE release (PCE only)")
     b.add_argument("--tag", default=None, help="suffix for the output file")
+    b.add_argument("--vintage", action="store_true",
+                   help="real time: monthly FRED inputs as published on each nowcast date (ALFRED); "
+                        "also scores against the first-release print")
     b.set_defaults(func=cmd_backtest)
     args = p.parse_args(argv)
     logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING,
