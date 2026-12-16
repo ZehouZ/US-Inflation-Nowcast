@@ -140,3 +140,15 @@ def test_clevelandfed_parse():
     assert list(df.date.dt.year) == [2026, 2027]  # window crosses year end
     a = cf.asof(df, "2026-12-31")
     assert a.loc[(pd.Timestamp("2026-12-01"), "cpi_core"), "value"] == 0.25
+
+
+def test_manheim_parse():
+    import io
+    import pandas as pd
+    from nowcast.data import manheim
+    df = pd.DataFrame({"": pd.to_datetime(["2026-10-01", "2026-11-01"]),
+                       "Index (1/97 = 100)": [206.8, 207.0], "SA Price % MoM": [0.0047, 0.0007]})
+    buf = io.BytesIO()
+    df.to_excel(buf, sheet_name="DATA", index=False)
+    s = manheim.parse(buf.getvalue())
+    assert s.loc["2026-11-01"] == 207.0 and len(s) == 2

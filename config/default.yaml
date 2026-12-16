@@ -106,9 +106,9 @@ series:
   baltic_dry:           {freq: D, sources: [{lseg: .BADI}]}
   usdcny:               {freq: D, sources: [{lseg: CNY=}]}
   usdmxn:               {freq: D, sources: [{lseg: MXN=}]}
-  # Not found on this LSEG entitlement (2026-12-15 check): Manheim, ISM
-  # services, NFIB, Zillow. Kept so a code can be added later.
-  manheim:              {freq: M, sources: [], lseg_search: "Manheim used vehicle value index"}
+  # Not found on this LSEG entitlement (2026-12-15 check): ISM services,
+  # NFIB, Zillow. Kept so a code can be added later.
+  manheim:              {freq: M, sources: [{manheim: index}]}   # Cox's free xlsx (not reachable from the cloud)
   ism_mfg_prices:       {freq: M, sources: [{lseg: aUSNAPMP/A, interval: monthly}]}
   ism_services_prices:  {freq: M, sources: [], lseg_search: "ISM services prices index"}
   nfib_price_plans:     {freq: M, sources: [], lseg_search: "NFIB small business price plans"}

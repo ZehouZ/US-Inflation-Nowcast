@@ -10,10 +10,10 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from . import eia, fred, lseg
+from . import eia, fred, lseg, manheim
 
 log = logging.getLogger(__name__)
-FETCHERS = {"fred": fred.fetch, "eia": eia.fetch, "lseg": lseg.fetch}
+FETCHERS = {"fred": fred.fetch, "eia": eia.fetch, "lseg": lseg.fetch, "manheim": manheim.fetch}
 
 
 @dataclass
